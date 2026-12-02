@@ -152,9 +152,13 @@ private fun MainScaffold(
         requestedTab?.let { t -> runCatching { Tab.valueOf(t.uppercase()) }.getOrNull()?.takeIf { it in tabs }?.let { tabName = it.name; settingsOpen = false } }
         onTabConsumed()
     }
-    // 자녀 관리 기기로 켜 둔 폰이면 앱을 열 때 감시 서비스도 확인
-    LaunchedEffect(role) {
-        if (role == Role.CHILD && AppContainer.session.monitorEnabled && DeviceControl.hasUsageAccess()) {
+    // 자녀 폰이 관리 기기로 등록되고 권한 3개가 모두 허용되면 감시를 자동으로 켠다 (UC-04: 권한 허용 = 등록 완료)
+    // 이미 켜 둔 폰은 앱을 열 때 서비스가 살아 있는지 다시 확인한다
+    LaunchedEffect(role, s.device?.status) {
+        val granted = DeviceControl.hasUsageAccess() && DeviceControl.hasAccessibility(context) && DeviceControl.canDrawOverlays(context)
+        if (role == Role.CHILD && s.device != null &&
+            (AppContainer.session.monitorEnabled || granted) && DeviceControl.hasUsageAccess()
+        ) {
             runCatching { DeviceControl.startMonitor(context) }
         }
     }

@@ -71,7 +71,6 @@ fun ChildHomeScreen(vm: GelgoViewModel, s: FamilyState, go: (Tab) -> Unit, openS
     val today = LedgerMath.today(s, now)
     val hour = LedgerMath.currentHour(s, now)
     val slot = s.agreement.slotAt(hour)
-    var agonyFor by remember { mutableStateOf<AppRule?>(null) }
 
     ScreenColumn {
         ChildDaltoTalk(s, bal, slot.multiplier, slot.label)
@@ -89,7 +88,13 @@ fun ChildHomeScreen(vm: GelgoViewModel, s: FamilyState, go: (Tab) -> Unit, openS
         )
 
         val dev = s.device
-        if (dev != null && (dev.status == DeviceStatus.PENDING || !AppContainer.session.monitorEnabled)) {
+        if (dev == null) {
+            Spacer(Modifier.height(12.dp))
+            GCard(background = G.ButterL, border = G.ButterD) {
+                Text("📱 아직 관리 기기로 등록되지 않았어요", style = GText.bodyBold)
+                Text("보호자 화면 → 관리 기기 등록 시작을 누른 뒤, 이 폰에서 권한 3개를 허용해야 앱을 쓸 때 토큰이 빠져요.", style = GText.small)
+            }
+        } else if (dev.status == DeviceStatus.PENDING || !AppContainer.session.monitorEnabled) {
             Spacer(Modifier.height(12.dp))
             GCard(background = G.ButterL, border = G.ButterD, onClick = openSettings) {
                 Text("📱 ${s.parentName}가 이 폰을 관리 기기로 등록하려고 해요", style = GText.bodyBold)
@@ -97,34 +102,18 @@ fun ChildHomeScreen(vm: GelgoViewModel, s: FamilyState, go: (Tab) -> Unit, openS
             }
         }
 
-        SectionTitle("앱 쓰러 가기", "앱 배수 × 시간대 배수")
-        s.agreement.appRules.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { rule ->
-                    val cost = LedgerMath.costPerMinute(s.agreement, rule.packageName, hour)
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Color.White)
-                            .border(1.dp, if (cost == 0.0) Color(0xFFBFE6CF) else G.Line, RoundedCornerShape(18.dp))
-                            .clickable {
-                                when {
-                                    cost == 0.0 -> {
-                                        if (!DeviceControl.launchApp(context, rule.packageName)) vm.toast("이 폰에 설치돼 있지 않아요")
-                                    }
-                                    LedgerMath.isBlocked(bal) -> context.startActivity(LockActivity.intent(context))
-                                    else -> agonyFor = rule
-                                }
-                            }
-                            .padding(vertical = 12.dp, horizontal = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        AppIcon(rule.packageName, rule.label, rule.colorArgb)
-                        Text(rule.label, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = G.Ink, maxLines = 1,
-                            modifier = Modifier.padding(top = 6.dp))
-                        Text(if (cost == 0.0) "무료" else "분당 ${fmtNum(cost)}토큰", fontSize = 12.sp,
-                            color = if (cost == 0.0) G.Green else G.Muted, fontWeight = if (cost == 0.0) FontWeight.Bold else FontWeight.Normal)
-                    }
+        // 앱을 여는 버튼은 두지 않는다 — 시간 조절 앱이 사용을 부추기면 안 된다. 값만 보여 준다.
+        SectionTitle("앱별 분당 토큰", "앱 배수 × 시간대 배수")
+        GCard {
+            s.agreement.appRules.forEach { rule ->
+                val cost = LedgerMath.costPerMinute(s.agreement, rule.packageName, hour)
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AppIcon(rule.packageName, rule.label, rule.colorArgb)
+                    Text(rule.label, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = G.Ink,
+                        modifier = Modifier.weight(1f).padding(start = 10.dp))
+                    Text(if (cost == 0.0) "무료" else "분당 ${fmtNum(cost)}토큰", fontSize = 13.sp,
+                        color = if (cost == 0.0) G.Green else G.Muted, fontWeight = if (cost == 0.0) FontWeight.Bold else FontWeight.Normal)
                 }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
 
@@ -140,16 +129,6 @@ fun ChildHomeScreen(vm: GelgoViewModel, s: FamilyState, go: (Tab) -> Unit, openS
             recent.forEach { LedgerRow(it, ago(it.createdAt)) }
         }
     }
-
-    agonyFor?.let { rule ->
-        AgonyDialog(s, rule, bal, hour,
-            onNo = { agonyFor = null; vm.toast("멋져! 토큰을 지켰어 ✨") },
-            onYes = {
-                agonyFor = null
-                vm.confirmApp(rule.packageName)
-                if (!DeviceControl.launchApp(context, rule.packageName)) vm.toast("이 폰에 설치돼 있지 않아요")
-            })
-    }
 }
 
 @Composable
@@ -164,36 +143,5 @@ private fun ChildDaltoTalk(s: FamilyState, bal: Int, slotMult: Double, slotLabel
         waiting > 0 -> DaltoTalk(Mood.HAPPY, rich("공부 인증 **${waiting}건**을 ${s.parentName}가 확인하고 있어. 조금만 기다려!"))
         goal != null -> DaltoTalk(Mood.WAVE, rich("${c}야 안녕! **${goal.emoji} ${goal.name}**까지 **${goal.cost - bal}토큰** 남았어."))
         else -> DaltoTalk(Mood.WAVE, rich("${c}야 안녕! 오늘도 우리 약속 지켜 보자 🤙"))
-    }
-}
-
-/** 앱 열기 전 3초 고민 (화면 캡처 04) */
-@Composable
-fun AgonyDialog(s: FamilyState, rule: AppRule, bal: Int, hour: Int, onNo: () -> Unit, onYes: () -> Unit) {
-    val slot = s.agreement.slotAt(hour)
-    val cost = rule.multiplier * slot.multiplier
-    var left by remember { mutableIntStateOf(3) }
-    LaunchedEffect(rule.packageName) { while (left > 0) { delay(1000); left-- } }
-    Dialog(onDismissRequest = onNo) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(G.Cream).padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(contentAlignment = Alignment.TopEnd) {
-                Dalto(Mood.THINK, 110.dp)
-                Text(if (left > 0) "$left" else "✓", fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = Color.White,
-                    modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(G.Coral).padding(horizontal = 10.dp, vertical = 2.dp))
-            }
-            Text("잠깐! 정말 ${rule.label}을(를) 열까?", style = GText.section, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-            Text(
-                rich("지금은 분당 **${fmtNum(cost)}토큰**이 빠져요 (앱 ${fmtX(rule.multiplier)} · ${slot.label} ${fmtX(slot.multiplier)}).\n" +
-                    "남은 토큰 ${bal}개면 약 **${(bal / cost).toInt()}분** 쓸 수 있어요."),
-                style = GText.body, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 10.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GButton("안 쓸래요", onNo, Modifier.weight(1f), BtnStyle.LINE)
-                GButton(if (left > 0) "${left}초만 생각해요…" else "그래도 쓸래요", onYes, Modifier.weight(1f), enabled = left == 0)
-            }
-        }
     }
 }
