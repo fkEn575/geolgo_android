@@ -4,34 +4,46 @@ import kotlinx.serialization.Serializable
 
 /*
  * 업무 규칙(도메인). 모든 함수는 "지금 상태 → 다음 상태"를 돌려주는 순수 함수다.
- *  - 저장 구현(기기 안 저장 / Firestore)은 이 함수를 하나의 트랜잭션 안에서 실행한다.
- *    → 원장이 바뀌는 일(차감·지급·회수·보상)은 상태 변경과 같은 트랜잭션(아키텍처 결정 §2)
+ *  - 저장 구현(기기 안 저장 / Firestore)이 이 함수를 하나의 트랜잭션 안에서 실행한다
+ *    → 읽기 → 규칙 적용 → 쓰기가 한 트랜잭션 (원장 불변식 2)
  *  - 바뀐 것이 없으면 같은 객체를 그대로 돌려준다(저장 생략).
+ *  - 모든 거래는 멱등 키를 가진다. 같은 키 = 한 번만 기록 (postOnce, 원장 불변식 3)
  *  - 규칙 위반은 DomainException.
+ *
+ * 호출은 service 계층(«control»)에서만 한다. 화면이 이 객체를 직접 부르지 않는다.
  */
 object FamilyCommands {
 
     private const val KEEP_DAYS = 30
     private const val KEEP_HISTORY = 5
+    private const val KEEP_COMMANDS = 20
 
-    private fun FamilyState.withTx(tx: TokenTransaction) = copy(transactions = transactions + tx)
+    // ───────────────────────── 원장 (TokenLedger 브리지의 규칙 쪽) ─────────────────────────
 
-    private fun tx(type: TxType, amount: Int, desc: String, now: Long, actor: Role?, ref: String? = null,
-                   id: String = newId("tx_")) = TokenTransaction(id, type, amount, desc, now, actor, ref)
+    fun isKeyUsed(s: FamilyState, key: String): Boolean = s.transactions.any { it.idempotencyKey == key }
+
+    /** 같은 키가 이미 있으면 생략(기존 결과 유지), 없으면 거래 1건 추가 */
+    fun postOnce(s: FamilyState, tx: TokenTransaction): FamilyState =
+        if (isKeyUsed(s, tx.idempotencyKey)) s else s.copy(transactions = s.transactions + tx)
+
+    private fun tx(
+        type: TxType, amount: Int, desc: String, now: Long, actor: Role?, key: String,
+        ref: String? = null, reason: String? = null,
+    ) = TokenTransaction(key, type, amount, desc, now, actor, ref, reason, key)
 
     // ───────────────────────── 하루 기본 토큰 (D-164) ─────────────────────────
 
-    /** 오늘 기본 토큰이 아직 없으면 지급. 거래 ID를 날짜로 정해 두 기기가 동시에 해도 한 번만 들어간다 */
+    /** 오늘 기본 토큰이 아직 없으면 지급. 키 = 날짜 → 두 기기가 동시에 해도 한 번만 */
     fun grantDailyBase(s: FamilyState, now: Long): FamilyState {
         val base = s.agreement.dailyBaseTokens
         if (base <= 0) return s
-        val id = "daily_" + TimeKeys.dayKey(now)
-        if (s.transactions.any { it.id == id }) return s
-        return s.withTx(tx(TxType.DAILY_BASE, base, "오늘의 기본 토큰 (약속 v${s.agreement.version})", now, null, id = id))
+        val key = "daily-" + TimeKeys.dayKey(now)
+        return postOnce(s, tx(TxType.DAILY_BASE, base, "오늘의 기본 토큰 (약속 v${s.agreement.version})", now, null, key))
     }
 
-    // ───────────────────────── 앱 사용 차감 (UC-07, D-159) ─────────────────────────
+    // ───────────────────────── 기능 5 · 앱 사용 차감 (UC-07, D-159) ─────────────────────────
 
+    /** 1분 배치. id = 멱등 키 `b-{deviceId}-{분 epoch}-{앱}` */
     @Serializable
     data class UsageBatch(
         val id: String,
@@ -44,146 +56,190 @@ object FamilyCommands {
     )
 
     /**
-     * 1분 배치 기록. 같은 배치 ID가 다시 오면 무시(멱등).
-     * 차감은 잔액을 넘지 않는다 → 일반 사용 차감으로 음수 잔액이 생기지 않음.
+     * UsageService.receiveBatch 의 규칙. 같은 배치가 다시 오면 무시(멱등, 수용 기준 5-7).
+     * 차감은 잔액을 넘지 않는다 → 일반 사용 차감으로 음수 잔액 0건 (5-8).
+     * 잔액이 이미 음수(회수 때문)면 더 빼지 않는다.
      */
     fun recordUsage(s: FamilyState, b: UsageBatch): FamilyState {
         if (s.usage.any { it.id == b.id }) return s
         val tokens = b.tokensRequested.coerceIn(0, LedgerMath.balance(s).coerceAtLeast(0))
-        val txId = if (tokens > 0) "use_" + b.id else null
+        val key = "use-" + b.id
         val rec = UsageRecord(b.id, b.packageName, b.label, b.startedAt, b.endedAt, b.seconds, tokens,
-            TimeKeys.dayKey(b.startedAt), txId)
-        var next = s.copy(usage = s.usage + rec)
-        if (txId != null) {
-            next = next.withTx(tx(TxType.USAGE_DEBIT, -tokens, "앱 사용 차감 · ${b.label} ${(b.seconds + 30) / 60}분",
-                b.endedAt, Role.CHILD, b.id, id = txId))
-        }
-        return next
+            TimeKeys.dayKey(b.startedAt), if (tokens > 0) key else null)
+        val next = s.copy(usage = s.usage + rec)
+        if (tokens <= 0) return next
+        return postOnce(next, tx(TxType.USAGE_DEBIT, -tokens, "앱 사용 차감 · ${b.label} ${(b.seconds + 30) / 60}분",
+            b.endedAt, Role.CHILD, key, ref = b.id))
     }
 
-    // ───────────────────────── 부모 추가 지급 (UC-06) ─────────────────────────
+    // ───────────────────────── 기능 4ⓑ · 부모 직접 지급 (UC-06) ─────────────────────────
 
-    fun grantBonus(s: FamilyState, amount: Int, now: Long): FamilyState {
-        if (amount !in 1..1000) throw DomainException("1~1000토큰 사이로 줄 수 있어요")
-        return s.withTx(tx(TxType.PARENT_GRANT, amount, "${s.parentName}의 칭찬 토큰", now, Role.PARENT))
+    /** grant(childId, amount, reason, key): 사유 필수(4-9), 같은 키면 기존 결과(4-10), 양의 정수(4-11) */
+    fun grant(s: FamilyState, amount: Int, reason: String, key: String, now: Long): FamilyState {
+        val k = "grant-$key"
+        if (isKeyUsed(s, k)) return s
+        val r = reason.trim()
+        if (r.isEmpty()) throw DomainException("지급 사유를 적어 주세요")
+        if (amount !in 1..1000) throw DomainException("1~1000토큰 사이의 정수로 줄 수 있어요")
+        return postOnce(s, tx(TxType.PARENT_GRANT, amount, "${s.parentName}의 추가 토큰 · $r", now, Role.PARENT, k, reason = r))
     }
 
-    // ───────────────────────── 숙제 인증 (UC-05) ─────────────────────────
+    // ───────────────────────── 기능 3 · 공부 인증 (UC-05 전반) ─────────────────────────
 
+    /** submitHomework: T = 공부 분 × 환산율로 «create» 시 고정(3-1). 같은 id 두 번 = 1건(3-4) */
     fun submitStudy(s: FamilyState, id: String, subject: String, minutes: Int, hasPhoto: Boolean, now: Long): FamilyState {
         if (s.submissions.any { it.id == id }) return s
         if (minutes < 1) throw DomainException("1분 이상 공부해야 인증할 수 있어요")
         val reward = LedgerMath.studyReward(minutes, s.agreement.studyRewardRate)
-        val strategy = HomeworkReviewContext.select(s.subscription, now)
-        val sub = StudySubmission(
+        val sub = HomeworkSubmission(
             id = id, subject = subject, studyMinutes = minutes, reward = reward, hasPhoto = hasPhoto,
-            reviewMode = strategy.mode, status = SubmissionStatus.PARENT_REVIEW, submittedAt = now,
+            reviewMode = ReviewMode.PARENT, status = SubmissionStatus.PARENT_REVIEW, submittedAt = now,
         )
-        return strategy.onSubmit(s, sub, now)
+        return HomeworkReviewContext.requestReview(s, sub, now)
     }
 
-    /** AI 판독 결과 반영. 통과 → 50% 선지급 + 24시간 자동 지급 예약 / 보류 → 부모 직접 확인 */
+    // ───────────────────────── 기능 4ⓐ · AI · 부모 확인 (UC-05 후반, SM-07) ─────────────────────────
+
+    /** HomeworkReviewContext.onResult: PASS → +A 선지급 / HOLD(FAIL·불확실·30초 초과) → A = 0 부모 확인 */
     fun applyAiResult(s: FamilyState, subId: String, result: AiResult, now: Long): FamilyState {
         val sub = s.submissions.firstOrNull { it.id == subId } ?: return s
         if (sub.status != SubmissionStatus.AI_CHECKING) return s
         return when (result) {
             AiResult.PASS -> {
-                val advance = sub.reward / 2
-                val updated = sub.copy(
-                    aiResult = AiResult.PASS, status = SubmissionStatus.ADVANCE_PAID,
-                    advancePaid = advance, totalPaid = advance, autoPayDueAt = now + TimeKeys.DAY_MS,
-                )
-                s.replace(updated).let {
-                    if (advance > 0) it.withTx(tx(TxType.STUDY_ADVANCE, advance,
-                        "AI 확인 통과 · ${sub.subject} ${sub.studyMinutes}분 (50% 먼저)", now, null, sub.id))
-                    else it
-                }
+                val a = LedgerMath.advanceOf(sub.reward)
+                val next = s.replace(sub.markAdvancePaid(a, now))
+                if (a > 0) postOnce(next, tx(TxType.STUDY_ADVANCE, a,
+                    "AI 확인 통과 · ${sub.subject} ${sub.studyMinutes}분 (먼저 ${a}토큰)", now, null, "hw-${sub.id}-adv", sub.id))
+                else next
             }
-            AiResult.HOLD -> s.replace(sub.copy(aiResult = AiResult.HOLD, status = SubmissionStatus.PARENT_REVIEW))
+            AiResult.HOLD -> s.replace(sub.markParentReview(now, AiResult.HOLD))
         }
     }
 
-    fun approveStudy(s: FamilyState, subId: String, now: Long): FamilyState {
+    /** recordParentDecision(id, decision): 승인 +(T − A) / 반려 [사유 있음] −A 회수 (조건 없이, 음수 허용) */
+    fun recordParentDecision(s: FamilyState, subId: String, decision: Decision, reason: String?, now: Long): FamilyState {
         val sub = s.submissions.firstOrNull { it.id == subId } ?: throw DomainException("인증을 찾을 수 없어요")
-        if (!sub.waitingForParent) throw DomainException("이미 처리된 인증이에요")
-        val rest = sub.reward - sub.advancePaid
-        val next = s.replace(sub.copy(status = SubmissionStatus.APPROVED, totalPaid = sub.reward, decidedAt = now))
-        return if (rest > 0) next.withTx(tx(TxType.STUDY_FINAL, rest,
-            "공부 인증 승인 · ${sub.subject} ${sub.studyMinutes}분", now, Role.PARENT, sub.id)) else next
-    }
-
-    /** 거절: 먼저 준 토큰을 회수하되, 잔액을 넘겨 회수하지 않는다 */
-    fun rejectStudy(s: FamilyState, subId: String, now: Long): FamilyState {
-        val sub = s.submissions.firstOrNull { it.id == subId } ?: throw DomainException("인증을 찾을 수 없어요")
-        if (!sub.waitingForParent) throw DomainException("이미 처리된 인증이에요")
-        val back = sub.advancePaid.coerceAtMost(LedgerMath.balance(s).coerceAtLeast(0))
-        val next = s.replace(sub.copy(status = SubmissionStatus.REJECTED, totalPaid = sub.advancePaid - back, decidedAt = now))
-        return if (back > 0) next.withTx(tx(TxType.STUDY_RECLAIM, -back,
-            "공부 인증 거절 · 먼저 준 토큰 회수", now, Role.PARENT, sub.id)) else next
-    }
-
-    /** D-162: AI 통과 건을 부모가 24시간 안에 확인하지 않으면 잔여 50% 자동 지급 */
-    fun autoApproveOnTimeout(s: FamilyState, now: Long): FamilyState {
-        var next = s
-        s.submissions.filter { it.status == SubmissionStatus.ADVANCE_PAID && (it.autoPayDueAt ?: Long.MAX_VALUE) <= now }
-            .forEach { sub ->
+        if (!sub.waitingForParent) {
+            if (sub.status == SubmissionStatus.AI_CHECKING) throw DomainException("AI가 아직 확인 중이에요")
+            return s // 이미 처리됨 — 기존 결과 유지
+        }
+        return when (decision) {
+            Decision.APPROVE -> {
                 val rest = sub.reward - sub.advancePaid
-                next = next.replace(sub.copy(status = SubmissionStatus.AUTO_APPROVED, totalPaid = sub.reward, decidedAt = now))
-                if (rest > 0) next = next.withTx(tx(TxType.STUDY_AUTO, rest,
-                    "24시간 지나 자동 지급 · ${sub.subject} ${sub.studyMinutes}분", now, null, sub.id))
+                val next = s.replace(sub.approve(now))
+                if (rest > 0) postOnce(next, tx(TxType.STUDY_FINAL, rest,
+                    "공부 인증 승인 · ${sub.subject} ${sub.studyMinutes}분", now, Role.PARENT, "hw-${sub.id}-final", sub.id))
+                else next
             }
-        return next
+            Decision.REJECT -> {
+                val r = reason?.trim().orEmpty()
+                if (r.isEmpty()) throw DomainException("거절 사유를 적어 주세요")
+                val next = s.replace(sub.reject(r, now))
+                reclaim(next, sub, "공부 인증 거절 · 먼저 준 토큰 회수", Role.PARENT, now, r)
+            }
+        }
     }
 
-    private fun FamilyState.replace(sub: StudySubmission) =
+    /** SM-07 −A 회수. 잔액이 A보다 적어도 그대로 −A (음수 허용 — 기준서 §2-4) */
+    private fun reclaim(s: FamilyState, sub: HomeworkSubmission, desc: String, actor: Role?, now: Long, reason: String?): FamilyState =
+        if (sub.advancePaid <= 0) s
+        else postOnce(s, tx(TxType.STUDY_RECLAIM, -sub.advancePaid, desc, now, actor, "hw-${sub.id}-reclaim", sub.id, reason))
+
+    /** AsyncJobWorker.autoPayOnTimeout(id): 24시간 [부모 미결정] → +(T − A), A = 0이면 T 전액 (D-162 · D-168) */
+    fun autoPayOnTimeout(s: FamilyState, subId: String, now: Long): FamilyState {
+        val sub = s.submissions.firstOrNull { it.id == subId } ?: return s
+        val due = sub.autoPayDueAt ?: return s
+        if (!sub.waitingForParent || due > now) return s
+        val rest = sub.reward - sub.advancePaid
+        val next = s.replace(sub.autoPay(now))
+        return if (rest > 0) postOnce(next, tx(TxType.STUDY_AUTO, rest,
+            "24시간 지나 자동 지급 · ${sub.subject} ${sub.studyMinutes}분", now, null, "hw-${sub.id}-auto", sub.id))
+        else next
+    }
+
+    fun autoPayAllDue(s: FamilyState, now: Long): FamilyState =
+        s.submissions.filter { it.waitingForParent && (it.autoPayDueAt ?: Long.MAX_VALUE) <= now }
+            .fold(s) { acc, sub -> autoPayOnTimeout(acc, sub.id, now) }
+
+    /**
+     * 교체 (D-176 · BR-R07): 부모 확인 대기 중 새 사진 제출 → 이전 제출은 교체됨 + −A 회수(음수 허용),
+     * 새 제출은 같은 공부(같은 T)로 다시 검토를 받는다.
+     */
+    fun replaceSubmission(s: FamilyState, oldId: String, newId: String, hasPhoto: Boolean, now: Long): FamilyState {
+        if (s.submissions.any { it.id == newId }) return s
+        val old = s.submissions.firstOrNull { it.id == oldId } ?: throw DomainException("인증을 찾을 수 없어요")
+        if (!old.waitingForParent) throw DomainException("부모님이 확인하기 전에만 사진을 바꿀 수 있어요")
+        var next = s.replace(old.supersede(newId, now))
+        next = reclaim(next, old, "사진 교체 · 먼저 받은 토큰 회수", Role.CHILD, now, null)
+        val fresh = HomeworkSubmission(
+            id = newId, subject = old.subject, studyMinutes = old.studyMinutes, reward = old.reward, hasPhoto = hasPhoto,
+            reviewMode = ReviewMode.PARENT, status = SubmissionStatus.PARENT_REVIEW, submittedAt = now, replaces = old.id,
+        )
+        return HomeworkReviewContext.requestReview(next, fresh, now)
+    }
+
+    internal fun FamilyState.replace(sub: HomeworkSubmission) =
         copy(submissions = submissions.map { if (it.id == sub.id) sub else it })
 
-    // ───────────────────────── 보상 (UC-09, D-163) ─────────────────────────
+    // ───────────────────────── 기능 6 · 보상 교환 (UC-09, D-163) ─────────────────────────
 
-    /** 부모가 등록하면 바로 마켓에 오른다. 자녀가 보내면 "보상 아이디어"로 부모에게 간다 */
+    /** 부모만 등록한다 (6-1). 등록 즉시 마켓에 오른다 */
     fun addReward(s: FamilyState, by: Role, name: String, cost: Int, emoji: String, now: Long): FamilyState {
+        if (by != Role.PARENT) throw DomainException("보상은 부모님이 등록해요")
         val n = name.trim()
         if (n.isEmpty()) throw DomainException("보상 이름을 적어 주세요")
         if (cost !in 1..100_000) throw DomainException("필요한 토큰 수를 확인해 주세요")
-        val status = if (by == Role.PARENT) RewardStatus.ACTIVE else RewardStatus.CHILD_IDEA
-        return s.copy(rewards = s.rewards + RewardItem(newId("rw_"), n, cost, emoji, status, by, now))
+        return s.copy(rewards = s.rewards + RewardItem(newId("rw_"), n, cost, emoji, RewardStatus.ACTIVE, by, now))
     }
 
-    fun acceptIdea(s: FamilyState, rewardId: String): FamilyState =
-        s.copy(rewards = s.rewards.map { if (it.id == rewardId && it.status == RewardStatus.CHILD_IDEA) it.copy(status = RewardStatus.ACTIVE) else it })
-
-    /** 아이디어 돌려보내기 / 마켓에서 내리기 — 교환 기록이 가리킬 수 있으니 지우지 않고 RETIRED */
+    /** 마켓에서 내리기 — 교환 기록이 가리킬 수 있으니 지우지 않고 RETIRED */
     fun retireReward(s: FamilyState, rewardId: String): FamilyState =
         s.copy(rewards = s.rewards.map { if (it.id == rewardId) it.copy(status = RewardStatus.RETIRED) else it })
 
-    fun requestExchange(s: FamilyState, rewardId: String, now: Long): FamilyState {
+    /** requestRedemption(childId, rewardId, key): isKeyUsed → 기존 결과 / 잔액 부족 → 신청 불가 / −가격 즉시 차감 */
+    fun requestRedemption(s: FamilyState, rewardId: String, key: String, now: Long): FamilyState {
+        if (s.exchanges.any { it.requestKey == key }) return s
+        val debitKey = "rd-$key-debit"
+        if (isKeyUsed(s, debitKey)) return s
         val rw = s.reward(rewardId) ?: throw DomainException("보상을 찾을 수 없어요")
         if (rw.status != RewardStatus.ACTIVE) throw DomainException("지금은 교환할 수 없는 보상이에요")
         val bal = LedgerMath.balance(s)
         if (bal < rw.cost) throw DomainException("토큰이 ${rw.cost - bal}개 더 필요해요")
-        val exId = newId("ex_")
-        val debit = tx(TxType.REWARD_DEBIT, -rw.cost, "보상 교환 신청 · ${rw.name}", now, Role.CHILD, exId)
-        return s.withTx(debit).copy(exchanges = s.exchanges + RewardExchange(exId, rw.id, ExchangeStatus.REQUESTED, debit.id, now))
+        val exId = "rd-$key"
+        val next = postOnce(s, tx(TxType.REWARD_DEBIT, -rw.cost, "보상 교환 신청 · ${rw.name}", now, Role.CHILD, debitKey, exId))
+        return next.copy(exchanges = next.exchanges + RewardRedemption(exId, rw.id, ExchangeStatus.REQUESTED, debitKey, now, requestKey = key))
     }
 
-    fun deliverExchange(s: FamilyState, exId: String, now: Long): FamilyState {
+    /** reportProvided(id): 부모가 [제공함] */
+    fun reportProvided(s: FamilyState, exId: String, now: Long): FamilyState {
         val ex = s.exchanges.firstOrNull { it.id == exId } ?: throw DomainException("교환 신청을 찾을 수 없어요")
         if (ex.status != ExchangeStatus.REQUESTED) return s
-        return s.copy(exchanges = s.exchanges.map { if (it.id == exId) it.copy(status = ExchangeStatus.DELIVERED, closedAt = now) else it })
+        return s.copyExchange(ex.copy(status = ExchangeStatus.DELIVERED, providedAt = now))
     }
 
-    fun refuseExchange(s: FamilyState, exId: String, now: Long): FamilyState {
+    /** confirmReceipt(id): 자녀 수령 확인 → complete() (6-5) */
+    fun confirmReceipt(s: FamilyState, exId: String, now: Long): FamilyState {
+        val ex = s.exchanges.firstOrNull { it.id == exId } ?: throw DomainException("교환 신청을 찾을 수 없어요")
+        if (ex.status == ExchangeStatus.RECEIVED) return s
+        if (ex.status != ExchangeStatus.DELIVERED) throw DomainException("부모님이 아직 보상을 주지 않았어요")
+        return s.copyExchange(ex.complete(now))
+    }
+
+    /** 부모 [거부]: +가격 환불 거래를 새로 기록. 차감 거래는 지우지 않는다 (6-4) */
+    fun refuseRedemption(s: FamilyState, exId: String, now: Long): FamilyState {
         val ex = s.exchanges.firstOrNull { it.id == exId } ?: throw DomainException("교환 신청을 찾을 수 없어요")
         if (ex.status != ExchangeStatus.REQUESTED) return s
         val rw = s.reward(ex.rewardId)
-        val amount = -(s.transactions.firstOrNull { it.id == ex.debitTxId }?.amount ?: -(rw?.cost ?: 0))
-        val refund = tx(TxType.REWARD_REFUND, amount, "보상 제공 불가 · ${rw?.name ?: "보상"} 반환", now, Role.PARENT, exId)
-        return s.withTx(refund).copy(exchanges = s.exchanges.map {
-            if (it.id == exId) it.copy(status = ExchangeStatus.REFUSED, refundTxId = refund.id, closedAt = now) else it
-        })
+        val paid = -(s.transactions.firstOrNull { it.idempotencyKey == ex.debitTxId }?.amount ?: -(rw?.cost ?: 0))
+        val refundKey = "rd-${ex.requestKey}-refund"
+        val next = postOnce(s, tx(TxType.REWARD_REFUND, paid, "보상 거부 · ${rw?.name ?: "보상"} 환불", now, Role.PARENT, refundKey, exId))
+        return next.copyExchange(ex.copy(status = ExchangeStatus.REFUSED, refundTxId = refundKey, closedAt = now))
     }
 
-    // ───────────────────────── 약속(사용 규칙) 합의 (UC-03) ─────────────────────────
+    private fun FamilyState.copyExchange(ex: RewardRedemption) =
+        copy(exchanges = exchanges.map { if (it.id == ex.id) ex else it })
+
+    // ───────────────────────── 기능 1 · 약속(사용 규칙) 합의 (UC-03) ─────────────────────────
 
     /** 처음 약속(v1)처럼 아직 서명이 없는 현재 약정에 서명 */
     fun signCurrentAgreement(s: FamilyState, role: Role, imagePng: String?, now: Long): FamilyState {
@@ -192,6 +248,7 @@ object FamilyCommands {
         return s.copy(agreement = s.agreement.copy(signatures = s.agreement.signatures + sig))
     }
 
+    /** proposeRule(childId, rules): 합의 요청 «create» + 제안자 서명. 양쪽 서명 전에는 기존 약정 유지(1-6) */
     fun proposeAgreement(s: FamilyState, by: Role, draft: AgreementVersion, imagePng: String?, now: Long): FamilyState {
         if (s.pendingRequest != null) throw DomainException("이미 서명을 기다리는 제안이 있어요")
         if (draft.sameRulesAs(s.agreement)) throw DomainException("바뀐 내용이 없어요")
@@ -202,35 +259,66 @@ object FamilyCommands {
         return s.copy(pendingRequest = req)
     }
 
-    /** 상대방 서명. 두 사람이 모두 서명하면 새 약정 버전이 바로 적용된다 */
-    fun signProposal(s: FamilyState, role: Role, imagePng: String?, now: Long): FamilyState {
+    /** approve(requestId, version, signature): isFullyApproved() 이면 새 약정 버전 «create» (이전 버전 불변, 1-5) */
+    fun signProposal(s: FamilyState, role: Role, imagePng: String?, now: Long, requestId: String? = null, version: Int? = null): FamilyState {
         val req = s.pendingRequest ?: throw DomainException("서명할 제안이 없어요")
+        if (requestId != null && requestId != req.id) throw DomainException("이미 바뀐 제안이에요. 다시 확인해 주세요")
+        if (version != null && version != req.version) throw DomainException("이미 바뀐 제안이에요. 다시 확인해 주세요")
         if (req.signedBy(role)) return s
-        val records = req.records + Signatures.create(role, req.proposal, imagePng, now)
-        val bothSigned = records.any { it.role == Role.PARENT } && records.any { it.role == Role.CHILD }
-        if (!bothSigned) return s.copy(pendingRequest = req.copy(records = records))
-        val newVersion = req.proposal.copy(signatures = records, createdAt = now)
+        val signed = req.copy(records = req.records + Signatures.create(role, req.proposal, imagePng, now))
+        if (!signed.isFullyApproved()) return s.copy(pendingRequest = signed)
         return s.copy(
-            agreement = newVersion,
+            agreement = req.proposal.activate(signed.records, now),
             agreementHistory = (s.agreementHistory + s.agreement).takeLast(KEEP_HISTORY),
             pendingRequest = null,
         )
     }
 
+    /** 제안 철회 / 상대가 거부 → close(거부). 기존 약정 유지 */
     fun withdrawProposal(s: FamilyState): FamilyState = s.copy(pendingRequest = null)
 
-    private fun validate(a: AgreementVersion) {
+    /** 1-2 앱 배수 0/1/2/3배만 (3.5 거부) · 시간대 배수 1/2/3배 · 기본 토큰 0~1000 · 환산율 > 0 */
+    fun validate(a: AgreementVersion) {
         if (a.dailyBaseTokens !in 0..1000) throw DomainException("하루 기본 토큰은 0~1000 사이예요")
         if (a.studyRewardRate <= 0) throw DomainException("공부 환산율은 0보다 커야 해요")
-        if (a.appRules.any { it.multiplier < 0 }) throw DomainException("앱 배수는 0 이상이어야 해요")
-        if (a.timeSlots.any { it.multiplier <= 0 }) throw DomainException("시간대 배수는 0보다 커야 해요")
+        if (a.appRules.any { it.multiplier !in Defaults.APP_OPTIONS }) throw DomainException("앱 배수는 0·1·2·3배 중에서 골라요")
+        if (a.timeSlots.any { it.multiplier !in Defaults.SLOT_OPTIONS }) throw DomainException("시간대 배수는 1·2·3배 중에서 골라요")
     }
 
-    // ───────────────────────── 관리 기기 (UC-04) ─────────────────────────
+    // ───────────────────────── 관리 기기 (UC-04, D-170) ─────────────────────────
 
-    fun updateDeviceApps(s: FamilyState, apps: List<DeviceApp>): FamilyState {
-        val sorted = apps.distinctBy { it.packageName }.sortedBy { it.label }
-        return if (sorted == s.deviceApps) s else s.copy(deviceApps = sorted)
+    /** registerDevice(childId, deviceId): 부모가 시작 → ManagedDevice «create» (대기) */
+    fun registerDevice(s: FamilyState, now: Long): FamilyState {
+        val d = s.device
+        if (d != null && d.status == DeviceStatus.ACTIVE) return s
+        if (d != null) return s
+        return s.copy(device = ManagedDevice(deviceId = "", status = DeviceStatus.PENDING, requestedAt = now))
+    }
+
+    /**
+     * reportPermission(deviceId, 결과): 자녀 폰이 권한 허용 결과 + 설치 앱 목록을 보고.
+     * 권한 3개가 모두 허용되면 activate(), 아니면 대기 유지.
+     */
+    fun reportPermission(
+        s: FamilyState, deviceId: String, usage: Boolean, accessibility: Boolean, overlay: Boolean,
+        apps: List<DeviceApp>, now: Long,
+    ): FamilyState {
+        val d = s.device ?: throw DomainException("보호자가 먼저 관리 기기 등록을 시작해야 해요")
+        if (d.deviceId.isNotEmpty() && d.deviceId != deviceId && d.status == DeviceStatus.ACTIVE)
+            throw DomainException("이미 다른 기기가 관리 기기로 등록돼 있어요")
+        var next = d.copy(deviceId = deviceId, usageAccess = usage, accessibility = accessibility, overlay = overlay)
+        if (next.allGranted && next.status != DeviceStatus.ACTIVE) next = next.activate(now)
+        val sortedApps = apps.distinctBy { it.packageName }.sortedBy { it.label }
+        val out = s.copy(device = next, deviceApps = if (sortedApps.isEmpty()) s.deviceApps else sortedApps)
+        return if (out == s) s else out
+    }
+
+    fun unregisterDevice(s: FamilyState): FamilyState = if (s.device == null) s else s.copy(device = null)
+
+    /** DeviceCommand { commandType, osResult } 기록 — 최근 20건만 둔다 */
+    fun recordDeviceCommand(s: FamilyState, cmd: DeviceCommand): FamilyState {
+        if (s.deviceCommands.any { it.id == cmd.id }) return s
+        return s.copy(deviceCommands = (s.deviceCommands + cmd).takeLast(KEEP_COMMANDS))
     }
 
     fun linkChild(s: FamilyState, childName: String?): FamilyState =
@@ -245,32 +333,40 @@ object FamilyCommands {
         )
     )
 
-    // ───────────────────────── 정리 작업 ─────────────────────────
+    // ───────────────────────── 보관 (Firestore 문서 1MB 한계 대응) ─────────────────────────
 
-    /** 30일 지난 거래는 "이월 잔액" 하나로 합치고, 사용 기록은 지운다 — 잔액(합계)은 그대로 */
-    fun compact(s: FamilyState, now: Long): FamilyState {
+    /** 30일 지난 거래를 보관함으로 옮길 계획. 거래는 지우지 않고 보관함에 원본 그대로 옮긴다 */
+    data class Compaction(val carryKey: String, val archived: List<TokenTransaction>, val cutoff: Long)
+
+    fun compactionPlan(s: FamilyState, now: Long): Compaction? {
         val cut = now - KEEP_DAYS * TimeKeys.DAY_MS
-        val old = s.transactions.filter { it.createdAt < cut }
-        val oldUsage = s.usage.any { it.startedAt < cut }
-        if (old.size < 2 && !oldUsage) return s
-        var txs = s.transactions
-        if (old.size >= 2) {
-            val carry = TokenTransaction(newId("tx_"), TxType.CARRY_OVER, old.sumOf { it.amount },
-                "이월 잔액 (${KEEP_DAYS}일 이전 거래 ${old.size}건)", cut - 1)
-            txs = listOf(carry) + s.transactions.filter { it.createdAt >= cut }
-        }
-        return s.copy(transactions = txs, usage = s.usage.filter { it.startedAt >= cut })
+        val old = s.transactions.filter { it.createdAt < cut && it.txType != TxType.CARRY_OVER }
+        if (old.size < 50) return null
+        return Compaction("carry-" + TimeKeys.dayKey(cut) + "-" + old.size, old, cut)
+    }
+
+    /** 보관함 쓰기가 끝난 뒤에만 실행: 옮긴 거래를 합계 1건(CARRY_OVER)으로 대신한다 — 잔액(합계)은 그대로 */
+    fun applyCompaction(s: FamilyState, c: Compaction): FamilyState {
+        if (isKeyUsed(s, c.carryKey)) return s
+        val ids = c.archived.map { it.id }.toSet()
+        val present = s.transactions.filter { it.id in ids }
+        if (present.size != ids.size) return s // 그새 바뀜 → 다음 주기에 다시
+        val carry = TokenTransaction(c.carryKey, TxType.CARRY_OVER, present.sumOf { it.amount },
+            "보관함으로 옮긴 거래 ${present.size}건의 합계", c.cutoff - 1, idempotencyKey = c.carryKey)
+        return s.copy(
+            transactions = listOf(carry) + s.transactions.filter { it.id !in ids },
+            usage = s.usage.filter { it.startedAt >= c.cutoff },
+        )
     }
 
     /** 비동기 워커가 주기적으로 실행하는 묶음 */
-    fun housekeeping(s: FamilyState, now: Long): FamilyState =
-        compact(autoApproveOnTimeout(grantDailyBase(s, now), now), now)
+    fun housekeeping(s: FamilyState, now: Long): FamilyState = autoPayAllDue(grantDailyBase(s, now), now)
 
-    // ───────────────────────── 시연용 ─────────────────────────
+    // ───────────────────────── 시연용 (디버그 빌드에서만 화면에 노출) ─────────────────────────
 
     fun demoAdjust(s: FamilyState, delta: Int, now: Long): FamilyState {
         if (delta == 0) return s
-        return s.withTx(tx(TxType.DEMO_ADJUST, delta, if (delta > 0) "시연: 토큰 추가" else "시연: 토큰 빼기", now, null))
+        return postOnce(s, tx(TxType.DEMO_ADJUST, delta, if (delta > 0) "시연: 토큰 추가" else "시연: 토큰 빼기", now, null, newId("demo-")))
     }
 
     fun demoSetBalance(s: FamilyState, target: Int, now: Long) =
@@ -282,10 +378,10 @@ object FamilyCommands {
 
     /** 24시간이 지났다고 치고 자동 지급 시각을 지금으로 당긴다 */
     fun demoExpireAutoPay(s: FamilyState, now: Long) = s.copy(submissions = s.submissions.map {
-        if (it.status == SubmissionStatus.ADVANCE_PAID) it.copy(autoPayDueAt = now) else it
+        if (it.waitingForParent) it.copy(autoPayDueAt = now) else it
     })
 
     fun demoReset(s: FamilyState, now: Long): FamilyState =
         Defaults.newFamily(s.familyId, s.parentName, s.childName, s.inviteCode, s.childLinked, now)
-            .copy(revision = s.revision, deviceApps = s.deviceApps)
+            .copy(revision = s.revision, deviceApps = s.deviceApps, device = s.device)
 }

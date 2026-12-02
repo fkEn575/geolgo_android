@@ -8,9 +8,9 @@ import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.floor
 
-/** 날짜 키 — 기기 시간대 기준 */
+/** 날짜 키 — 한국 시간(KST) 기준 */
 object TimeKeys {
-    private val zone: ZoneId get() = ZoneId.systemDefault()
+    private val zone: ZoneId = ZoneId.of("Asia/Seoul")
     fun date(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
     fun dayKey(ms: Long): String = date(ms).toString()                       // 2026-11-23
     fun weekKey(ms: Long): String = date(ms).with(DayOfWeek.MONDAY).toString() // 그 주 월요일
@@ -36,11 +36,13 @@ object LedgerMath {
 
     fun currentHour(s: FamilyState, now: Long): Int = s.demo.hourOverride ?: TimeKeys.hourOf(now)
 
-    /** 1분당 차감 토큰 = 앱 배수 × 시간대 배수. 약속에 없는 앱은 0(관리 안 함) */
-    fun costPerMinute(a: AgreementVersion, pkg: String?, hour: Int): Double {
-        val rule = a.ruleFor(pkg) ?: return 0.0
-        return rule.multiplier * a.slotAt(hour).multiplier
-    }
+    /** 1분당 차감 토큰 = 앱 배수 × 시간대 배수 (AgreementVersion.getMultiplier). 약속에 없는 앱은 0 */
+    fun costPerMinute(a: AgreementVersion, pkg: String?, hour: Int): Double = a.getMultiplier(pkg, hour).toDouble()
+
+    /** 잔액 경고 기준 (PPT UC-07 4단계 · AD-07): 1~3이면 경고, 0 이하면 차단 */
+    const val LOW_BALANCE = 3
+    fun isLow(balance: Int) = balance in 1..LOW_BALANCE
+    fun isBlocked(balance: Int) = balance <= 0
 
     data class DayStats(
         val tokens: Int,
@@ -59,13 +61,6 @@ object LedgerMath {
 
     fun today(s: FamilyState, now: Long) = dayStats(s, TimeKeys.dayKey(now))
 
-    /** 잔액 경고 기준: 오늘 처음 가진 양(잔액 + 오늘 쓴 양) 대비 남은 비율(%) */
-    fun remainingPercent(s: FamilyState, now: Long): Int {
-        val bal = balance(s)
-        val ref = (bal + today(s, now).tokens).coerceAtLeast(1)
-        return (bal * 100) / ref
-    }
-
     /** 환산 미리보기(D-164): 토큰 n개로 이 앱을 이 시간대에 몇 분 쓸 수 있나 */
     fun minutesFor(tokens: Int, a: AgreementVersion, rule: AppRule, slot: TimeSlotRule): Int? {
         val c = rule.multiplier * slot.multiplier
@@ -73,6 +68,9 @@ object LedgerMath {
     }
 
     fun studyReward(minutes: Int, rate: Double): Int = floor(minutes * rate).toInt()
+
+    /** 선지급 A = T ÷ 2, 올림 (예: T = 31 → A = 16, 승인 시 +15) */
+    fun advanceOf(reward: Int): Int = (reward + 1) / 2
 }
 
 /** 서명 기록 만들기 — signatureHash = SHA-256(역할|약정 내용|시각|서명 이미지) */
@@ -94,7 +92,7 @@ object Signatures {
 /** 처음 가족을 만들 때의 기본값 — 프로토타입 v3와 같은 앱·배수 */
 object Defaults {
     val APP_OPTIONS = listOf(0.0, 1.0, 2.0, 3.0)
-    val SLOT_OPTIONS = listOf(1.0, 1.5, 2.0, 3.0)
+    val SLOT_OPTIONS = listOf(1.0, 2.0, 3.0)
     val RATE_OPTIONS = listOf(0.5, 1.0, 2.0)
     val BASE_OPTIONS = listOf(0, 30, 60, 90, 120)
 
