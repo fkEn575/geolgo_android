@@ -61,7 +61,6 @@ import com.gelgo.app.device.DeviceControl
 import com.gelgo.app.domain.ExchangeStatus
 import com.gelgo.app.domain.FamilyState
 import com.gelgo.app.domain.LedgerMath
-import com.gelgo.app.domain.RewardStatus
 import com.gelgo.app.domain.Role
 import com.gelgo.app.infra.AppContainer
 import com.gelgo.app.ui.components.Coin
@@ -95,7 +94,7 @@ else listOf(Tab.HOME, Tab.APPROVE, Tab.MARKET, Tab.PROMISE)
 /** 탭 배지 — 내가 할 일이 몇 건인지 */
 fun badgeCount(s: FamilyState, role: Role, tab: Tab): Int = when (tab) {
     Tab.APPROVE -> s.submissions.count { it.waitingForParent } + s.exchanges.count { it.status == ExchangeStatus.REQUESTED }
-    Tab.MARKET -> if (role == Role.PARENT) s.rewards.count { it.status == RewardStatus.CHILD_IDEA } else 0
+    Tab.MARKET -> if (role == Role.CHILD) s.exchanges.count { it.status == ExchangeStatus.DELIVERED } else 0
     Tab.PROMISE -> {
         val req = s.pendingRequest
         when {

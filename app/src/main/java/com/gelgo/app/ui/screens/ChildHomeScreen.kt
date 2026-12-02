@@ -33,6 +33,7 @@ import androidx.compose.ui.window.Dialog
 import com.gelgo.app.device.DeviceControl
 import com.gelgo.app.device.LockActivity
 import com.gelgo.app.domain.AppRule
+import com.gelgo.app.domain.DeviceStatus
 import com.gelgo.app.domain.FamilyState
 import com.gelgo.app.domain.LedgerMath
 import com.gelgo.app.domain.RewardStatus
@@ -65,33 +66,34 @@ import kotlinx.coroutines.delay
 @Composable
 fun ChildHomeScreen(vm: GelgoViewModel, s: FamilyState, go: (Tab) -> Unit, openSettings: () -> Unit) {
     val context = LocalContext.current
-    val now = System.currentTimeMillis()
+    val now = vm.clockNow()
     val bal = LedgerMath.balance(s)
     val today = LedgerMath.today(s, now)
     val hour = LedgerMath.currentHour(s, now)
     val slot = s.agreement.slotAt(hour)
-    val pct = LedgerMath.remainingPercent(s, now)
     var agonyFor by remember { mutableStateOf<AppRule?>(null) }
 
     ScreenColumn {
-        ChildDaltoTalk(s, bal, pct, slot.multiplier, slot.label)
+        ChildDaltoTalk(s, bal, slot.multiplier, slot.label)
 
+        // AD-07: [1~3] 경고 · [0 이하] 차단
         when {
+            bal < 0 -> Warn("🌙 잔액이 ${bal}토큰이에요. 먼저 받은 공부 토큰을 돌려줘서 그래요. 공부 보상이 들어오면 먼저 메워져요.", 2)
             bal == 0 -> Warn("🌙 토큰을 다 썼어요. 공부하면 다시 벌 수 있어요.", 2)
-            pct <= 10 -> Warn("⚠️ 남은 토큰이 10% 이하예요. 꼭 필요한 앱만 써요.", 2)
-            pct <= 20 -> Warn("💡 남은 토큰이 20% 이하예요. 아껴 쓰면 보상에 더 가까워져요.", 1)
+            LedgerMath.isLow(bal) -> Warn("⚠️ 토큰이 ${bal}개 남았어요. 다 쓰면 약속한 앱이 잠겨요.", 2)
         }
 
         HeroCard(
-            "지금 가진 토큰", bal, bal.toFloat() / (bal + today.tokens).coerceAtLeast(1),
+            "지금 가진 토큰", bal, bal.coerceAtLeast(0).toFloat() / (bal.coerceAtLeast(0) + today.tokens).coerceAtLeast(1),
             listOf("⏰ 지금은 ${slot.label} 시간 · ${fmtX(slot.multiplier)}", "오늘 ${today.tokens}토큰 · ${fmtMin(today.minutes)} 사용"),
         )
 
-        if (!AppContainer.session.monitorEnabled) {
+        val dev = s.device
+        if (dev != null && (dev.status == DeviceStatus.PENDING || !AppContainer.session.monitorEnabled)) {
             Spacer(Modifier.height(12.dp))
             GCard(background = G.ButterL, border = G.ButterD, onClick = openSettings) {
-                Text("📱 이 폰을 관리 기기로 설정해 주세요", style = GText.bodyBold)
-                Text("권한 2개를 켜면 앱을 쓸 때 토큰이 자동으로 빠지고, 다 쓰면 잠겨요. 눌러서 설정하기 ›", style = GText.small)
+                Text("📱 ${s.parentName}가 이 폰을 관리 기기로 등록하려고 해요", style = GText.bodyBold)
+                Text("권한 3개(사용 정보 · 접근성 · 다른 앱 위에 표시)를 허용하면 등록이 끝나요. 눌러서 설정하기 ›", style = GText.small)
             }
         }
 
@@ -108,7 +110,7 @@ fun ChildHomeScreen(vm: GelgoViewModel, s: FamilyState, go: (Tab) -> Unit, openS
                                     cost == 0.0 -> {
                                         if (!DeviceControl.launchApp(context, rule.packageName)) vm.toast("이 폰에 설치돼 있지 않아요")
                                     }
-                                    bal <= 0 -> context.startActivity(LockActivity.intent(context))
+                                    LedgerMath.isBlocked(bal) -> context.startActivity(LockActivity.intent(context))
                                     else -> agonyFor = rule
                                 }
                             }
@@ -151,14 +153,13 @@ fun ChildHomeScreen(vm: GelgoViewModel, s: FamilyState, go: (Tab) -> Unit, openS
 }
 
 @Composable
-private fun ChildDaltoTalk(s: FamilyState, bal: Int, pct: Int, slotMult: Double, slotLabel: String) {
+private fun ChildDaltoTalk(s: FamilyState, bal: Int, slotMult: Double, slotLabel: String) {
     val c = s.childName
     val waiting = s.submissions.count { it.waitingForParent || it.status == SubmissionStatus.AI_CHECKING }
     val goal = s.rewards.filter { it.status == RewardStatus.ACTIVE && it.cost > bal }.minByOrNull { it.cost }
     when {
-        bal == 0 -> DaltoTalk(Mood.WORRY, rich("${c}야, 토큰을 다 썼어. **공부하고 다시 벌어 보자!** 내가 옆에서 응원할게."), 2)
-        pct <= 10 -> DaltoTalk(Mood.WORRY, rich("남은 토큰이 **10%도 안 남았어!** 꼭 필요한 앱만 쓰자."), 2)
-        pct <= 20 -> DaltoTalk(Mood.WORRY, rich("남은 토큰이 **20% 아래**야. 아껴 쓰면 보상에 더 가까워져!"), 1)
+        bal <= 0 -> DaltoTalk(Mood.WORRY, rich("${c}야, 토큰을 다 썼어. **공부하고 다시 벌어 보자!** 내가 옆에서 응원할게."), 2)
+        LedgerMath.isLow(bal) -> DaltoTalk(Mood.WORRY, rich("토큰이 **${bal}개**밖에 안 남았어! 꼭 필요한 앱만 쓰자."), 2)
         slotMult > 1 -> DaltoTalk(Mood.SLEEPY, rich("지금은 $slotLabel 시간이라 토큰이 **${fmtX(slotMult)}**로 빠져. 오늘은 여기까지 하고 쉬는 건 어때?"))
         waiting > 0 -> DaltoTalk(Mood.HAPPY, rich("공부 인증 **${waiting}건**을 ${s.parentName}가 확인하고 있어. 조금만 기다려!"))
         goal != null -> DaltoTalk(Mood.WAVE, rich("${c}야 안녕! **${goal.emoji} ${goal.name}**까지 **${goal.cost - bal}토큰** 남았어."))

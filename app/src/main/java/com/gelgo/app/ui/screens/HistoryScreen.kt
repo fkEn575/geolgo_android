@@ -25,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gelgo.app.domain.FamilyState
-import com.gelgo.app.domain.LedgerMath
 import com.gelgo.app.domain.TimeKeys
 import com.gelgo.app.ui.GelgoViewModel
 import com.gelgo.app.ui.ScreenColumn
@@ -44,10 +43,11 @@ fun dayLabel(d: LocalDate, today: LocalDate) = if (d == today) "오늘" else WEE
 /** 사용 현황 조회 (UC-08) — 자녀 화면: 앱별 내역까지 */
 @Composable
 fun HistoryScreen(vm: GelgoViewModel, s: FamilyState) {
-    val now = System.currentTimeMillis()
+    val now = vm.clockNow()
     val days = TimeKeys.lastDays(now, 7)
     val today = days.last()
-    val stats = days.map { LedgerMath.dayStats(s, it.toString()) }
+    val report = vm.childReport(s) // UsageQueryService.getUsageReport(childId, period)
+    val stats = report.days
     var mode by remember { mutableStateOf("토큰") }
     var sel by remember { mutableIntStateOf(6) }
 
@@ -63,6 +63,7 @@ fun HistoryScreen(vm: GelgoViewModel, s: FamilyState) {
             )
         }
         val d = stats[sel]
+        val apps = report.appsByDay[d.date].orEmpty()
         SectionTitle("${dayLabel(days[sel], today)} 사용", days[sel].toString())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Stat("쓴 토큰", "${d.tokens}")
@@ -70,15 +71,15 @@ fun HistoryScreen(vm: GelgoViewModel, s: FamilyState) {
         }
         SectionTitle("앱별 내역")
         GCard {
-            val rows = d.perApp.entries.sortedByDescending { if (mode == "토큰") it.value.second else it.value.first }
+            val rows = apps.sortedByDescending { if (mode == "토큰") it.tokens else it.seconds }
             if (rows.isEmpty()) Text("이날은 기록이 없어요", style = GText.small)
-            val max = rows.maxOfOrNull { if (mode == "토큰") it.value.second else it.value.first }?.coerceAtLeast(1) ?: 1
-            rows.forEach { (label, v) ->
-                val value = if (mode == "토큰") v.second else v.first
+            val max = rows.maxOfOrNull { if (mode == "토큰") it.tokens else it.seconds }?.coerceAtLeast(1) ?: 1
+            rows.forEach { a ->
+                val value = if (mode == "토큰") a.tokens else a.seconds
                 Column(Modifier.padding(vertical = 7.dp)) {
                     Row {
-                        Text(label, style = GText.bodyBold, modifier = Modifier.weight(1f))
-                        Text(if (mode == "토큰") "${v.second}토큰" else fmtMin(v.first / 60), style = GText.body)
+                        Text(a.label, style = GText.bodyBold, modifier = Modifier.weight(1f))
+                        Text(if (mode == "토큰") "${a.tokens}토큰" else fmtMin(a.seconds / 60), style = GText.body)
                     }
                     Box(Modifier.padding(top = 5.dp).fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp)).background(G.NavySoft)) {
                         Box(Modifier.fillMaxWidth(value.toFloat() / max).height(8.dp).clip(RoundedCornerShape(99.dp)).background(G.Navy))

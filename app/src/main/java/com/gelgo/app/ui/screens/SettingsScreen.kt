@@ -23,6 +23,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.gelgo.app.device.DeviceControl
 import com.gelgo.app.device.LockActivity
+import com.gelgo.app.domain.DeviceStatus
 import com.gelgo.app.domain.FamilyState
 import com.gelgo.app.domain.LedgerMath
 import com.gelgo.app.domain.Plan
@@ -54,9 +55,13 @@ fun SettingsScreen(vm: GelgoViewModel, s: FamilyState, role: Role, onClose: () -
 
     val usageOk = remember(refresh) { DeviceControl.hasUsageAccess() }
     val overlayOk = remember(refresh) { DeviceControl.canDrawOverlays(context) }
+    val accessOk = remember(refresh) { DeviceControl.hasAccessibility(context) }
+    val allOk = usageOk && accessOk && overlayOk
+    // 권한 화면에서 돌아오면 보호자에게 결과를 보고한다 (reportPermission)
+    LaunchedEffect(refresh) { if (role == Role.CHILD && s.device != null) vm.reportPermission(quiet = true) }
     val notifyOk = remember(refresh) { DeviceControl.canNotify(context) }
     var monitorOn by remember(refresh) { mutableStateOf(AppContainer.session.monitorEnabled) }
-    val now = System.currentTimeMillis()
+    val now = vm.clockNow()
 
     ScreenColumn {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -73,32 +78,45 @@ fun SettingsScreen(vm: GelgoViewModel, s: FamilyState, role: Role, onClose: () -
             InfoRow("자녀폰 연결", if (s.childLinked) "연결됨" else "연결 전")
         }
 
-        SectionTitle("화면 바꾸기", "시연용")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GButton("보호자 화면", { vm.setRole(Role.PARENT); onClose() }, Modifier.weight(1f),
-                if (role == Role.PARENT) BtnStyle.PRIMARY else BtnStyle.LINE)
-            GButton("자녀 화면", { vm.setRole(Role.CHILD); onClose() }, Modifier.weight(1f),
-                if (role == Role.CHILD) BtnStyle.PRIMARY else BtnStyle.LINE)
-        }
-        if (vm.isFirebase) Text("두 폰으로 시연할 때는 각 폰의 역할을 그대로 두세요.", style = GText.tiny, modifier = Modifier.padding(top = 6.dp))
-
-        SectionTitle("이 폰을 자녀 관리 기기로", "UC-04")
-        GCard {
-            Text("권한 2개를 켜면 약속에 있는 앱을 쓸 때 토큰이 1분마다 빠지고, 다 쓰면 잠금 화면이 떠요.", style = GText.small)
-            Spacer(Modifier.height(8.dp))
-            PermRow("① 사용정보 접근", usageOk) { DeviceControl.openUsageAccessSettings(context) }
-            PermRow("② 다른 앱 위에 표시", overlayOk) { DeviceControl.openOverlaySettings(context) }
-            PermRow("알림 (잔액 경고)", notifyOk, null)
-            Spacer(Modifier.height(8.dp))
-            if (monitorOn) {
-                GButton("감시 끄기", { DeviceControl.stopMonitor(context); monitorOn = false }, Modifier.fillMaxWidth(), BtnStyle.LINE)
-            } else {
-                GButton("감시 켜기", {
-                    if (!usageOk) vm.toast("먼저 ① 사용정보 접근을 허용해 주세요")
-                    else { DeviceControl.startMonitor(context); vm.uploadDeviceApps(); monitorOn = true; vm.toast("이제 약속을 지키고 있어요 🤙") }
-                }, Modifier.fillMaxWidth(), enabled = usageOk)
+        if (vm.demoEnabled || !vm.isFirebase) {
+            SectionTitle("화면 바꾸기", "폰 1대 시연용")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GButton("보호자 화면", { vm.setRole(Role.PARENT); onClose() }, Modifier.weight(1f),
+                    if (role == Role.PARENT) BtnStyle.PRIMARY else BtnStyle.LINE)
+                GButton("자녀 화면", { vm.setRole(Role.CHILD); onClose() }, Modifier.weight(1f),
+                    if (role == Role.CHILD) BtnStyle.PRIMARY else BtnStyle.LINE)
             }
-            Text("전송 대기 중인 사용 기록 ${queue}건 (오프라인이면 쌓였다가 다시 보내요)", style = GText.tiny, modifier = Modifier.padding(top = 8.dp))
+            if (vm.isFirebase) Text("두 폰으로 시연할 때는 각 폰의 역할을 그대로 두세요.", style = GText.tiny, modifier = Modifier.padding(top = 6.dp))
+        }
+
+        if (role == Role.CHILD) {
+            SectionTitle("이 폰을 관리 기기로", "UC-04 · 권한 3개")
+            GCard {
+                val d = s.device
+                when {
+                    d == null -> Text("보호자가 관리 기기 등록을 시작하면 여기서 권한을 허용해요. (보호자 홈 → 관리 기기 등록 시작)", style = GText.small)
+                    d.status == DeviceStatus.PENDING -> Text("${s.parentName}가 이 폰을 관리 기기로 등록하려고 해요. 아래 권한 3개를 허용해 주세요.", style = GText.small)
+                    else -> Text("관리 기기로 등록됐어요. 약속에 있는 앱을 쓰면 토큰이 1분마다 빠지고, 다 쓰면 차단 화면이 떠요.", style = GText.small)
+                }
+                Spacer(Modifier.height(8.dp))
+                PermRow("① 사용 정보 접근", usageOk) { DeviceControl.openUsageAccessSettings(context) }
+                PermRow("② 접근성 (앱 전환 감지 · 홈 복귀)", accessOk) { DeviceControl.openAccessibilitySettings(context) }
+                PermRow("③ 다른 앱 위에 표시", overlayOk) { DeviceControl.openOverlaySettings(context) }
+                PermRow("알림 (선택)", notifyOk, null)
+                Text("기기 관리자 권한은 받지 않아요. 접근성은 앱이 바뀌는 순간만 알아채고, 화면 내용은 읽지 않아요.",
+                    style = GText.tiny, modifier = Modifier.padding(top = 4.dp))
+                Spacer(Modifier.height(8.dp))
+                if (monitorOn) {
+                    GButton("감시 끄기", { DeviceControl.stopMonitor(context); monitorOn = false }, Modifier.fillMaxWidth(), BtnStyle.LINE)
+                } else {
+                    GButton("감시 켜기", {
+                        DeviceControl.startMonitor(context); vm.reportPermission(); monitorOn = true
+                        vm.toast("이제 약속을 지키고 있어요 🤙")
+                    }, Modifier.fillMaxWidth(), enabled = d != null && allOk)
+                    if (d != null && !allOk) Text("권한 3개를 모두 허용해야 켤 수 있어요", style = GText.tiny, modifier = Modifier.padding(top = 4.dp))
+                }
+                Text("전송 대기 중인 사용 기록 ${queue}건 (오프라인이면 쌓였다가 다시 보내요)", style = GText.tiny, modifier = Modifier.padding(top = 8.dp))
+            }
         }
 
         SectionTitle("구독", "UC-10 · 결제는 가짜")
@@ -116,7 +134,8 @@ fun SettingsScreen(vm: GelgoViewModel, s: FamilyState, role: Role, onClose: () -
             )
         }
 
-        SectionTitle("시연 도구")
+        if (vm.demoEnabled) {
+        SectionTitle("시연 도구", "디버그 빌드에서만")
         GCard {
             Text("가상 시각 (시간대 배수 확인)", style = GText.bodyBold)
             Spacer(Modifier.height(6.dp))
@@ -146,6 +165,7 @@ fun SettingsScreen(vm: GelgoViewModel, s: FamilyState, role: Role, onClose: () -
             DemoBtn("24시간 지났다고 치기 (자동 지급)") { vm.demoExpire24h() }
             DemoBtn("잠금 화면 바로 보기") { context.startActivity(LockActivity.intent(context)) }
             DemoBtn("처음 상태로 (가족 정보 유지)") { vm.demoReset() }
+        }
         }
 
         SectionTitle("연결 해제")

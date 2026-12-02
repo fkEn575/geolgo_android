@@ -355,10 +355,10 @@ private fun RuleEdit(
                 Text("${s.childName}의 폰에 설치된 앱이에요. 넣은 앱만 토큰이 빠지고 잠겨요.", style = GText.small,
                     modifier = Modifier.padding(vertical = 6.dp))
                 if (candidates.isEmpty()) {
-                    Text("아직 앱 목록이 없어요. 자녀폰에서 감시를 켜면 10분 안에 올라와요.", style = GText.body)
+                    Text("아직 앱 목록이 없어요. 보호자가 관리 기기 등록을 시작하고, 자녀 폰에서 권한을 허용하면 앱 목록이 올라와요.", style = GText.body)
                     if (!vm.isFirebase || AppContainer.session.role == Role.CHILD.name) {
                         Spacer(Modifier.height(8.dp))
-                        GButton("이 폰의 앱 목록 불러오기", { vm.uploadDeviceApps() }, Modifier.fillMaxWidth(), BtnStyle.GHOST, small = true)
+                        GButton("이 폰의 앱 목록 보내기", { vm.reportPermission() }, Modifier.fillMaxWidth(), BtnStyle.GHOST, small = true)
                     }
                 }
                 Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {

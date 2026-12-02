@@ -37,6 +37,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true // 시연 도구는 BuildConfig.DEBUG 에서만 (원장 불변식 보호)
     }
 }
 

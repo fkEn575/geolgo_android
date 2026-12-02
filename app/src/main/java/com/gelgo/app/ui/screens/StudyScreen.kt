@@ -45,7 +45,7 @@ import androidx.core.content.FileProvider
 import com.gelgo.app.domain.FamilyState
 import com.gelgo.app.domain.LedgerMath
 import com.gelgo.app.domain.Plan
-import com.gelgo.app.domain.StudySubmission
+import com.gelgo.app.domain.HomeworkSubmission
 import com.gelgo.app.domain.SubmissionStatus
 import com.gelgo.app.ui.GelgoViewModel
 import com.gelgo.app.ui.GelgoViewModel.AiDialog
@@ -85,9 +85,10 @@ fun StudyScreen(vm: GelgoViewModel, s: FamilyState) {
     val minutes = (elapsed / 60_000).toInt()
     val rate = s.agreement.studyRewardRate
     val earn = LedgerMath.studyReward(minutes, rate)
-    val now = System.currentTimeMillis()
+    val now = vm.clockNow()
     val left = s.subscription.llmLeft(now)
     var submitOpen by remember { mutableStateOf(false) }
+    var replacing by remember { mutableStateOf<HomeworkSubmission?>(null) }
 
     ScreenColumn {
         Text("공부", style = GText.display, modifier = Modifier.padding(bottom = 8.dp))
@@ -119,9 +120,14 @@ fun StudyScreen(vm: GelgoViewModel, s: FamilyState) {
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GButton("+10분 (시연)", vm::skipStudy10, Modifier.weight(1f), BtnStyle.GHOST, small = true)
+                if (vm.demoEnabled) GButton("+10분 (시연)", vm::skipStudy10, Modifier.weight(1f), BtnStyle.GHOST, small = true)
                 GButton("처음부터", vm::resetStudy, Modifier.weight(1f), BtnStyle.LINE, small = true)
             }
+            Text(
+                if (vm.studyGuardOn) "🔒 다른 앱으로 나가면 스톱워치가 멈추고, 그 시간은 공부 시간에서 빠져요."
+                else "ℹ️ 접근성 권한을 켜면 다른 앱으로 나갈 때 스톱워치가 자동으로 멈춰요.",
+                style = GText.tiny, modifier = Modifier.padding(top = 8.dp),
+            )
         }
 
         Spacer(Modifier.height(10.dp))
@@ -137,11 +143,14 @@ fun StudyScreen(vm: GelgoViewModel, s: FamilyState) {
         val mine = s.submissions.sortedByDescending { it.submittedAt }.take(10)
         if (mine.isNotEmpty()) {
             SectionTitle("내 공부 인증")
-            GCard { mine.forEach { SubmissionRow(it, now) } }
+            GCard { mine.forEach { sub -> SubmissionRow(sub, now) { replacing = sub } } }
         }
     }
 
-    if (submitOpen) SubmitDialog(vm, minutes, earn, left > 0, s.subscription.plan == Plan.TRIAL, left) { submitOpen = false }
+    if (submitOpen) SubmitDialog(vm, minutes, earn, left > 0, s.subscription.plan == Plan.TRIAL, left, null) { submitOpen = false }
+    replacing?.let { old ->
+        SubmitDialog(vm, old.studyMinutes, old.reward, left > 0, s.subscription.plan == Plan.TRIAL, left, old) { replacing = null }
+    }
     ai?.let { AiResultDialog(it, s.parentName, vm::closeAiDialog) }
 }
 
@@ -152,28 +161,35 @@ private fun clock(ms: Long): String {
 }
 
 @Composable
-fun SubmissionStatusTag(sub: StudySubmission) = when (sub.status) {
+fun SubmissionStatusTag(sub: HomeworkSubmission) = when (sub.status) {
     SubmissionStatus.AI_CHECKING -> Tag("AI 확인 중", TagKind.NEUTRAL)
     SubmissionStatus.ADVANCE_PAID -> Tag("50% 받음 · 확인 대기", TagKind.YELLOW)
     SubmissionStatus.PARENT_REVIEW -> Tag("부모님 확인 대기", TagKind.ORANGE)
     SubmissionStatus.APPROVED -> Tag("승인 · 전부 받음", TagKind.GREEN)
     SubmissionStatus.AUTO_APPROVED -> Tag("24시간 지나 자동 지급", TagKind.GREEN)
     SubmissionStatus.REJECTED -> Tag("거절 · 회수됨", TagKind.RED)
+    SubmissionStatus.SUPERSEDED -> Tag("사진 교체됨", TagKind.NEUTRAL)
 }
 
 @Composable
-private fun SubmissionRow(sub: StudySubmission, now: Long) {
+private fun SubmissionRow(sub: HomeworkSubmission, now: Long, onReplace: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${sub.subject} ${fmtMin(sub.studyMinutes)}", style = GText.bodyBold, modifier = Modifier.weight(1f))
             Text(ago(sub.submittedAt, now), style = GText.tiny)
         }
         Text("보상 ${sub.reward}토큰 · 받은 토큰 ${sub.totalPaid}", style = GText.small, modifier = Modifier.padding(vertical = 3.dp))
-        SubmissionStatusTag(sub)
+        sub.rejectReason?.let { Text("거절 사유: $it", style = GText.tiny, modifier = Modifier.padding(bottom = 3.dp)) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SubmissionStatusTag(sub)
+            Spacer(Modifier.weight(1f))
+            // D-176: 부모가 결정하기 전에는 사진을 바꿀 수 있다 (먼저 받은 토큰은 회수)
+            if (sub.waitingForParent) GButton("사진 다시 내기", onReplace, style = BtnStyle.LINE, small = true)
+        }
         // 3단계 진행 막대: 제출 → (AI 확인/50%) → 부모 승인
         val steps = when (sub.status) {
             SubmissionStatus.APPROVED, SubmissionStatus.AUTO_APPROVED -> listOf(1f, 1f, 1f)
-            SubmissionStatus.REJECTED -> listOf(1f, 1f, 0f)
+            SubmissionStatus.REJECTED, SubmissionStatus.SUPERSEDED -> listOf(1f, 1f, 0f)
             SubmissionStatus.ADVANCE_PAID -> listOf(1f, .5f, 0f)
             else -> listOf(1f, 0f, 0f)
         }
@@ -190,7 +206,10 @@ private fun SubmissionRow(sub: StudySubmission, now: Long) {
 private val SUBJECTS = listOf("수학", "영어", "국어", "과학", "사회", "기타")
 
 @Composable
-private fun SubmitDialog(vm: GelgoViewModel, minutes: Int, reward: Int, ai: Boolean, trial: Boolean, left: Int, onClose: () -> Unit) {
+private fun SubmitDialog(
+    vm: GelgoViewModel, minutes: Int, reward: Int, ai: Boolean, trial: Boolean, left: Int,
+    replaceOf: HomeworkSubmission?, onClose: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var subject by remember { mutableStateOf(SUBJECTS[0]) }
@@ -212,15 +231,20 @@ private fun SubmitDialog(vm: GelgoViewModel, minutes: Int, reward: Int, ai: Bool
 
     Dialog(onDismissRequest = onClose) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(G.Cream).padding(18.dp)) {
-            Text("공부 인증하기", style = GText.section)
+            Text(if (replaceOf == null) "공부 인증하기" else "사진 다시 내기", style = GText.section)
+            if (replaceOf != null && replaceOf.advancePaid > 0) Text(
+                rich("먼저 받은 **${replaceOf.advancePaid}토큰**은 돌려주고, 새 사진으로 다시 확인받아요."),
+                style = GText.small, modifier = Modifier.padding(top = 4.dp))
             Text(
                 rich("${fmtMin(minutes)} 공부했어요! 보상은 **${reward}토큰**. " +
                     if (ai) "AI가 사진을 먼저 확인해요${if (trial) " (이번 주 ${left}회 남음)" else ""}." else "이번엔 부모님이 직접 확인해요."),
                 style = GText.body, modifier = Modifier.padding(vertical = 8.dp),
             )
-            Text("과목", style = GText.small)
-            Spacer(Modifier.height(4.dp))
-            ChoiceChips(SUBJECTS, subject, { it }) { subject = it }
+            if (replaceOf == null) {
+                Text("과목", style = GText.small)
+                Spacer(Modifier.height(4.dp))
+                ChoiceChips(SUBJECTS, subject, { it }) { subject = it }
+            }
             Spacer(Modifier.height(12.dp))
             Text("공부한 사진", style = GText.small)
             Spacer(Modifier.height(4.dp))
@@ -246,7 +270,10 @@ private fun SubmitDialog(vm: GelgoViewModel, minutes: Int, reward: Int, ai: Bool
                 }, Modifier.weight(1f), BtnStyle.LINE, small = true)
             }
             Spacer(Modifier.height(14.dp))
-            GButton("인증 보내기", { vm.submitStudy(subject, photo); onClose() }, Modifier.fillMaxWidth())
+            GButton(if (replaceOf == null) "인증 보내기" else "새 사진 보내기", {
+                if (replaceOf == null) vm.submitStudy(subject, photo) else vm.replaceStudy(replaceOf.id, photo)
+                onClose()
+            }, Modifier.fillMaxWidth())
             if (photo == null) Text("사진이 없으면 AI가 판단을 보류하고 부모님이 직접 확인해요.", style = GText.tiny,
                 modifier = Modifier.padding(top = 6.dp))
         }

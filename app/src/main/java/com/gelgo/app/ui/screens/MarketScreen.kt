@@ -31,6 +31,7 @@ import com.gelgo.app.domain.ExchangeStatus
 import com.gelgo.app.domain.FamilyState
 import com.gelgo.app.domain.LedgerMath
 import com.gelgo.app.domain.RewardItem
+import com.gelgo.app.domain.newId
 import com.gelgo.app.domain.RewardStatus
 import com.gelgo.app.domain.Role
 import com.gelgo.app.ui.GelgoViewModel
@@ -52,9 +53,10 @@ import com.gelgo.app.ui.theme.G
 import com.gelgo.app.ui.theme.GText
 
 /**
- * 보상 마켓 (UC-09, D-163).
- *  보호자: 자녀와 이야기해서 정한 보상을 등록 → 바로 마켓에 올라감 (자녀 동의 버튼 없음)
- *  자녀: 교환 신청(토큰 즉시 차감·보관) / 보상 아이디어 보내기
+ * 보상 마켓 (기능 6 · UC-09, D-163).
+ *  보호자: 자녀와 이야기해서 정한 보상을 등록 → 바로 마켓에 올라감 (자녀 동의 버튼 없음, 6-1)
+ *          교환 신청 → [제공함] / [거부(환불)]
+ *  자녀: 교환 신청(토큰 즉시 차감) → 부모 제공 → [받았어요] 수령 확인(6-5)
  */
 @Composable
 fun MarketScreen(vm: GelgoViewModel, s: FamilyState, role: Role) {
@@ -62,22 +64,20 @@ fun MarketScreen(vm: GelgoViewModel, s: FamilyState, role: Role) {
     var confirm by remember { mutableStateOf<RewardItem?>(null) }
     val bal = LedgerMath.balance(s)
     val active = s.rewards.filter { it.status == RewardStatus.ACTIVE }.sortedBy { it.cost }
-    val ideas = s.rewards.filter { it.status == RewardStatus.CHILD_IDEA }
 
     ScreenColumn {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
             Text(if (role == Role.CHILD) "보상 마켓" else "보상 마켓 관리", style = GText.display, modifier = Modifier.weight(1f))
-            GButton(if (role == Role.CHILD) "+ 보상 아이디어" else "+ 보상 등록", { addOpen = true },
-                style = if (role == Role.CHILD) BtnStyle.GHOST else BtnStyle.PRIMARY, small = true)
+            if (role == Role.PARENT) GButton("+ 보상 등록", { addOpen = true }, style = BtnStyle.PRIMARY, small = true)
         }
 
         if (role == Role.CHILD) {
             val can = active.count { it.cost <= bal }
             val goal = active.firstOrNull { it.cost > bal }
             when {
-                can > 0 -> DaltoTalk(Mood.CHEER, rich("지금 바꿀 수 있는 보상이 **${can}개** 있어! 신청하면 토큰이 먼저 빠지고, 못 받게 되면 돌려줄게."))
-                goal != null -> DaltoTalk(Mood.HAPPY, rich("**${goal.emoji} ${goal.name}**까지 **${goal.cost - bal}토큰**! ${s.parentName}랑 같이 정한 보상만 여기 있어."))
-                else -> DaltoTalk(Mood.WAVE, rich("갖고 싶은 보상이 있으면 **+ 보상 아이디어**로 ${s.parentName}에게 보내 봐."))
+                can > 0 -> DaltoTalk(Mood.CHEER, rich("지금 바꿀 수 있는 보상이 **${can}개** 있어! 신청하면 토큰이 바로 빠지고, 못 받게 되면 돌려줄게."))
+                goal != null -> DaltoTalk(Mood.HAPPY, rich("**${goal.emoji} ${goal.name}**까지 **${goal.cost - bal.coerceAtLeast(0)}토큰**! ${s.parentName}랑 같이 정한 보상만 여기 있어."))
+                else -> DaltoTalk(Mood.WAVE, rich("갖고 싶은 보상이 있으면 ${s.parentName}에게 말해 봐. 같이 정해서 등록해 줄 거야."))
             }
 
             val ex = s.exchanges.sortedByDescending { it.requestedAt }.take(8)
@@ -93,40 +93,26 @@ fun MarketScreen(vm: GelgoViewModel, s: FamilyState, role: Role) {
                                 Text("${rw?.cost ?: 0}토큰 · ${ago(x.requestedAt)}", style = GText.tiny)
                             }
                             when (x.status) {
-                                ExchangeStatus.REQUESTED -> Tag("확인 중 · 토큰 보관", TagKind.ORANGE)
-                                ExchangeStatus.DELIVERED -> Tag("받았어요!", TagKind.GREEN)
-                                ExchangeStatus.REFUSED -> Tag("제공 불가 · 반환", TagKind.RED)
+                                ExchangeStatus.REQUESTED -> Tag("${s.parentName} 확인 중", TagKind.ORANGE)
+                                ExchangeStatus.DELIVERED -> GButton("받았어요", { vm.confirmReceipt(x.id) }, small = true)
+                                ExchangeStatus.RECEIVED -> Tag("받음 ✓", TagKind.GREEN)
+                                ExchangeStatus.REFUSED -> Tag("거부 · 환불됨", TagKind.RED)
                             }
                         }
                     }
                 }
             }
-            if (ideas.isNotEmpty()) {
-                SectionTitle("내가 보낸 아이디어", "${s.parentName} 확인 중")
-                ideas.forEach { RewardCard(it, bal, showProgress = false) { Tag("대기 중", TagKind.ORANGE) } }
-            }
             SectionTitle("함께 정한 보상", "${active.size}개")
             if (active.isEmpty()) GCard { Text("아직 정한 보상이 없어요", style = GText.small) }
             active.forEach { rw ->
                 RewardCard(rw, bal, showProgress = true) {
+                    // 6-2 잔액 부족이면 신청 자체가 안 된다
                     if (bal >= rw.cost) GButton("교환 신청", { confirm = rw }, small = true)
-                    else Tag("${rw.cost - bal} 더 필요")
+                    else Tag("${rw.cost - bal.coerceAtLeast(0)} 더 필요")
                 }
             }
         } else {
             Text("${s.childName}와 이야기해서 정한 보상을 등록하면 바로 마켓에 올라가요.", style = GText.small)
-            if (ideas.isNotEmpty()) {
-                SectionTitle("${s.childName}의 보상 아이디어", "${ideas.size}건")
-                ideas.forEach { rw ->
-                    GCard(Modifier.padding(bottom = 8.dp), background = G.ButterL, border = G.ButterD) {
-                        RewardHeader(rw)
-                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            GButton("돌려보내기", { vm.retireReward(rw.id, "아이디어를 돌려보냈어요") }, Modifier.weight(1f), BtnStyle.LINE, small = true)
-                            GButton("마켓에 올리기", { vm.acceptIdea(rw.id) }, Modifier.weight(1f), small = true)
-                        }
-                    }
-                }
-            }
             SectionTitle("마켓에 있는 보상", "${active.size}개")
             if (active.isEmpty()) GCard { Text("보상을 등록해 보세요", style = GText.small) }
             active.forEach { rw ->
@@ -137,20 +123,22 @@ fun MarketScreen(vm: GelgoViewModel, s: FamilyState, role: Role) {
         }
     }
 
-    if (addOpen) AddRewardDialog(role, if (role == Role.CHILD) s.parentName else s.childName,
-        onClose = { addOpen = false }) { name, cost, emoji -> vm.addReward(role, name, cost, emoji); addOpen = false }
+    if (addOpen) AddRewardDialog(s.childName, onClose = { addOpen = false }) { name, cost, emoji ->
+        vm.registerReward(name, cost, emoji); addOpen = false
+    }
 
     confirm?.let { rw ->
+        val key = remember(rw.id) { newId("rq_") } // 같은 창에서 두 번 눌러도 1회 (6-3)
         Dialog(onDismissRequest = { confirm = null }) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(G.Cream).padding(20.dp)) {
                 Text("${rw.emoji} ${rw.name}", style = GText.section)
-                Text(rich("**${rw.cost}토큰**이 바로 빠지고 ${s.parentName}에게 알림이 가요. 제공할 수 없으면 토큰을 그대로 돌려받아요."),
+                Text(rich("**${rw.cost}토큰**이 바로 빠지고 ${s.parentName}에게 알림이 가요. 줄 수 없게 되면 토큰을 그대로 돌려받아요."),
                     style = GText.body, modifier = Modifier.padding(vertical = 10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 14.dp)) {
                     Stat("지금", "$bal")
                     Stat("신청 후", "${bal - rw.cost}")
                 }
-                GButton("교환 신청하기", { vm.requestExchange(rw.id); confirm = null }, Modifier.fillMaxWidth())
+                GButton("교환 신청하기", { vm.requestExchange(rw.id, key); confirm = null }, Modifier.fillMaxWidth())
             }
         }
     }
@@ -190,18 +178,14 @@ private fun RewardCard(rw: RewardItem, bal: Int, showProgress: Boolean, action: 
 private val EMOJIS = listOf("🎮", "🍦", "🎬", "📚", "🍕", "🎡", "🛍️", "⚽", "🎨", "🐶", "🍗", "🍝")
 
 @Composable
-private fun AddRewardDialog(role: Role, other: String, onClose: () -> Unit, onSend: (String, Int, String) -> Unit) {
+private fun AddRewardDialog(child: String, onClose: () -> Unit, onSend: (String, Int, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var cost by remember { mutableStateOf("120") }
     var emoji by remember { mutableStateOf(EMOJIS[0]) }
     Dialog(onDismissRequest = onClose) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(G.Cream).padding(18.dp)) {
-            Text(if (role == Role.PARENT) "보상 등록하기" else "보상 아이디어 보내기", style = GText.section)
-            Text(
-                if (role == Role.PARENT) "${other}와 함께 정한 보상을 등록하면 바로 마켓에 올라가요."
-                else "${other}가 보고 마켓에 올려 줄 거예요.",
-                style = GText.small, modifier = Modifier.padding(vertical = 6.dp),
-            )
+            Text("보상 등록하기", style = GText.section)
+            Text("${child}와 함께 정한 보상을 등록하면 바로 마켓에 올라가요.", style = GText.small, modifier = Modifier.padding(vertical = 6.dp))
             OutlinedTextField(name, { name = it.take(24) }, label = { Text("보상 이름 (예: 주말에 자전거 타기)") },
                 singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
@@ -210,8 +194,7 @@ private fun AddRewardDialog(role: Role, other: String, onClose: () -> Unit, onSe
             Spacer(Modifier.height(10.dp))
             ChoiceChips(EMOJIS, emoji, { it }) { emoji = it }
             Spacer(Modifier.height(14.dp))
-            GButton(if (role == Role.PARENT) "마켓에 올리기" else "아이디어 보내기",
-                { onSend(name, cost.toIntOrNull() ?: 0, emoji) }, Modifier.fillMaxWidth())
+            GButton("마켓에 올리기", { onSend(name, cost.toIntOrNull() ?: 0, emoji) }, Modifier.fillMaxWidth())
         }
     }
 }
