@@ -54,7 +54,7 @@ import kotlinx.coroutines.delay
 
 private val NightBrush = Brush.verticalGradient(listOf(Color(0xFF08184F), Color(0xFF0E2470), Color(0xFF1D3A8F)))
 
-/** 잔액 0 → 관리 앱 위에 뜨는 잠금 화면 (화면 캡처 06). 긴급 전화는 항상 가능 */
+/** 잔액 0 이하 → 관리 앱 위에 뜨는 차단 화면. 금지가 아니라 "공부해서 토큰 벌러 가기" 회유. 112·119·보호자 전화는 항상 가능(5-5) */
 class LockActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +83,8 @@ class LockActivity : ComponentActivity() {
                 return@Column
             }
             Text("오늘 토큰을 다 썼어요", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            if (bal < 0) Text("지금 잔액 ${bal}토큰 · 먼저 받은 토큰을 돌려줘서 0보다 적어요. 공부 보상이 들어오면 먼저 메워져요.",
+                color = Color(0xFFC9D3F4), fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
             Box(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = .1f)).padding(14.dp)) {
                 Column {
                     Text("달토", color = G.ButterD, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
@@ -143,7 +145,7 @@ class LockActivity : ComponentActivity() {
     }
 }
 
-/** 유료 배수 앱을 새로 열 때 "3초만 생각해요" (화면 캡처 04) */
+/** 고차감 앱(앱 배수 ×2 이상)을 새로 열 때 3초 고뇌 팝업 — 3초 동안 [진입하기] 비활성 (5-3) */
 class PauseActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -215,3 +217,37 @@ class PauseActivity : ComponentActivity() {
     }
 }
 
+
+/** 잔액 1~3토큰 경고 팝업 (PPT UC-07 4단계 · AD-07 [1~3]) — 3초 팝업·차단 화면과 같은 오버레이 수단 */
+class WarnActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppContainer.init(this)
+        val bal = intent.getIntExtra(EXTRA_BAL, 0)
+        setContent {
+            GelgoTheme {
+                Column(
+                    Modifier.fillMaxSize().background(NightBrush).padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    Dalto(Mood.WORRY, 120.dp)
+                    Text("토큰이 ${bal}개 남았어요", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(top = 10.dp))
+                    Text("다 쓰면 약속한 앱이 잠겨요. 꼭 필요한 것만 쓰고, 공부하면 다시 벌 수 있어요.",
+                        color = Color(0xFFC9D3F4), fontSize = 15.sp, textAlign = TextAlign.Center, lineHeight = 22.sp,
+                        modifier = Modifier.padding(vertical = 14.dp))
+                    GButton("알겠어요", { finish() }, Modifier.fillMaxWidth(), BtnStyle.YELLOW)
+                    Spacer(Modifier.height(8.dp))
+                    GButton("📖 공부하러 가기", { DeviceControl.openGelgo(this@WarnActivity, "study"); finish() },
+                        Modifier.fillMaxWidth(), BtnStyle.GHOST)
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val EXTRA_BAL = "bal"
+        fun intent(ctx: Context, balance: Int) = Intent(ctx, WarnActivity::class.java)
+            .putExtra(EXTRA_BAL, balance).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}

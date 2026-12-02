@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">걸고</string>
+    <string name="accessibility_description">걸고가 약속한 앱으로 바뀌는 순간을 바로 알아채고(3초 이내), 토큰을 다 썼을 때 홈 화면으로 돌려보내는 데만 씁니다. 화면 내용은 읽지 않습니다.</string>
+    <string name="accessibility_label">걸고 — 약속 지키기</string>
 </resources>

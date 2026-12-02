@@ -18,7 +18,7 @@ import com.gelgo.app.R
 import com.gelgo.app.infra.AppContainer
 import com.gelgo.app.ui.MainActivity
 
-/** 기기 권한 확인·설정 화면 열기·앱 실행 같은 Android 쪽 잡일 */
+/** 기기 권한 3종(사용 정보 · 접근성 · 다른 앱 위에 표시) 확인·설정 화면 열기·앱 실행 같은 Android 쪽 잡일 */
 object DeviceControl {
     fun hasUsageAccess(): Boolean = AppContainer.usage.hasPermission()
     fun canDrawOverlays(ctx: Context): Boolean = Settings.canDrawOverlays(ctx)
@@ -26,7 +26,11 @@ object DeviceControl {
     fun canNotify(ctx: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+    fun hasAccessibility(ctx: Context): Boolean = GelgoAccessibilityService.isEnabled(ctx)
+
     fun openUsageAccessSettings(ctx: Context) = safeStart(ctx, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+
+    fun openAccessibilitySettings(ctx: Context) = safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
 
     fun openOverlaySettings(ctx: Context) = safeStart(ctx,
         Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
