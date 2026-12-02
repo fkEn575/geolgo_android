@@ -4,8 +4,11 @@ import android.content.Context
 import com.gelgo.app.domain.Defaults
 import com.gelgo.app.domain.DomainException
 import com.gelgo.app.domain.FamilyState
+import com.gelgo.app.domain.IClock
 import com.gelgo.app.domain.IFamilyStore
+import com.gelgo.app.domain.TokenTransaction
 import com.gelgo.app.domain.newId
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,7 +18,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * [브리지 구현 쪽 ①] 기기 안 저장 — 앱 내부 파일 family.json.
+ * [브리지 구현자 ①] 스텁 저장소(StubLedgerStore) — 앱 내부 파일 family.json.
  * 한 폰에서 보호자/자녀 역할을 바꿔 가며 시연할 때 쓴다. 같은 프로세스 안에서 Mutex로 원자성 보장.
  */
 class LocalFamilyStore(context: Context) : IFamilyStore {
@@ -27,6 +30,11 @@ class LocalFamilyStore(context: Context) : IFamilyStore {
 
     override val state: StateFlow<FamilyState?> = _state
     override val backendName = "기기 안 저장"
+
+    /** 스텁은 서버가 없으니 기기 시각을 쓴다 (운영은 FirestoreFamilyStore 의 서버 시각) */
+    override val clock = IClock { System.currentTimeMillis() }
+
+    private val archiveDir = File(dir, "ledger_archive").apply { mkdirs() }
 
     private fun readFile(): FamilyState? =
         runCatching { if (file.exists()) JsonCodec.fromJson(file.readText()) else null }.getOrNull()
@@ -49,6 +57,10 @@ class LocalFamilyStore(context: Context) : IFamilyStore {
         withContext(Dispatchers.IO) { writeFile(saved) }
         _state.value = saved
         saved
+    }
+
+    override suspend fun archiveTransactions(key: String, txs: List<TokenTransaction>) = withContext(Dispatchers.IO) {
+        File(archiveDir, "$key.json").writeText(JsonCodec.json.encodeToString(ListSerializer(TokenTransaction.serializer()), txs))
     }
 
     override suspend fun createFamily(parentName: String, childName: String, childLinked: Boolean): FamilyState =

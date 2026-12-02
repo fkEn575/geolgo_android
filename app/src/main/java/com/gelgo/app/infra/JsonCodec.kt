@@ -1,6 +1,7 @@
 package com.gelgo.app.infra
 
 import com.gelgo.app.domain.FamilyState
+import com.gelgo.app.domain.TokenTransaction
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -24,8 +25,11 @@ object JsonCodec {
     fun toFirestore(s: FamilyState): Map<String, Any?> =
         toPlain(json.encodeToJsonElement(FamilyState.serializer(), s)) as Map<String, Any?>
 
+    /** `_serverAt` 같은 저장 기술용 칸(밑줄로 시작)은 도메인 상태가 아니므로 빼고 읽는다 */
     fun fromFirestore(map: Map<String, Any?>): FamilyState =
-        json.decodeFromJsonElement(FamilyState.serializer(), fromPlain(map))
+        json.decodeFromJsonElement(FamilyState.serializer(), fromPlain(map.filterKeys { !it.startsWith("_") }))
+
+    fun txToFirestore(tx: TokenTransaction): Any? = toPlain(json.encodeToJsonElement(TokenTransaction.serializer(), tx))
 
     private fun toPlain(e: JsonElement): Any? = when (e) {
         is JsonNull -> null
