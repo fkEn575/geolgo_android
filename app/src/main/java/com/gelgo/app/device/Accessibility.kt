@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
 import android.provider.Settings
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.gelgo.app.domain.OsResult
 
@@ -46,6 +47,8 @@ class GelgoAccessibilityService : AccessibilityService() {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == "com.android.systemui") return
+        // 우리가 띄운 팝업·차단 창이 앱 전환으로 잡히면 유튜브 사용이 끊긴 것처럼 보인다
+        if (pkg == packageName && OverlayUi.showing) return
         // 키보드 창은 앱 전환이 아니다 (유튜브 검색 중 키보드가 떠도 유튜브 사용으로 본다)
         val cls = event.className?.toString().orEmpty()
         if ("inputmethod" in pkg.lowercase() || "keyboard" in pkg.lowercase() || "InputMethod" in cls) return
@@ -82,10 +85,14 @@ class GelgoAccessibilityService : AccessibilityService() {
  *   둘 다 됨 → SUCCESS / 하나만 됨 → PENDING / 둘 다 안 됨 → FAILED
  */
 object BlockController {
+    private const val TAG = "GelgoMonitor"
+
     fun block(ctx: Context, packageName: String): OsResult {
         val home = GelgoAccessibilityService.goHome()
-        val overlay = DeviceControl.canDrawOverlays(ctx) &&
-            runCatching { ctx.startActivity(LockActivity.intent(ctx)) }.isSuccess
+        // 접근성 창을 우선(백그라운드 Activity 실행 제약을 받지 않음), 안 되면 Activity 로 대신
+        val overlay = if (OverlayUi.canShow()) OverlayUi.showLock()
+        else DeviceControl.canDrawOverlays(ctx) && runCatching { ctx.startActivity(LockActivity.intent(ctx)) }.isSuccess
+        Log.d(TAG, "block pkg=$packageName home=$home overlay=$overlay (a11y=${OverlayUi.canShow()})")
         return when {
             home && overlay -> OsResult.SUCCESS
             home || overlay -> OsResult.PENDING
