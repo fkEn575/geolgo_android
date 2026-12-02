@@ -26,6 +26,13 @@
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
+        <!-- 기본 약속에 들어 있는 앱: 설치돼 있으면 진짜 아이콘을 보여 준다 -->
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.instagram.android" />
+        <package android:name="com.kakao.talk" />
+        <package android:name="com.supercell.brawlstars" />
+        <package android:name="com.nhn.android.webtoon" />
+        <package android:name="com.duolingo" />
     </queries>
 
     <application
@@ -54,7 +61,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="com.gelgo.app.overlay"
+            android:taskAffinity="com.geolgo.app.overlay"
             android:theme="@style/Theme.Gelgo.Overlay" />
 
         <!-- 고차감 앱을 열 때 뜨는 3초 고뇌 팝업 -->
@@ -63,7 +70,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="com.gelgo.app.overlay"
+            android:taskAffinity="com.geolgo.app.overlay"
             android:theme="@style/Theme.Gelgo.Overlay" />
 
         <!-- 잔액 1~3토큰 경고 팝업 -->
@@ -72,7 +79,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="com.gelgo.app.overlay"
+            android:taskAffinity="com.geolgo.app.overlay"
             android:theme="@style/Theme.Gelgo.Overlay" />
 
         <!-- 권한 ② 접근성: 앱 전환 즉시 감지 + 차단 시 홈 복귀 (기준서 §2-5 · §2-6) -->

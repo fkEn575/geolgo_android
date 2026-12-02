@@ -35,7 +35,7 @@
 ## 2. 두 폰 동기화 (Firebase, 선택)
 
 1. [Firebase 콘솔](https://console.firebase.google.com)에서 프로젝트 만들기
-2. **Android 앱 추가** → 패키지 이름 `com.gelgo.app` → `google-services.json` 다운로드
+2. **Android 앱 추가** → 패키지 이름 `com.geolgo.app` → `google-services.json` 다운로드
 3. 파일을 **`app/google-services.json`** 에 넣기
 4. Firebase 콘솔 → **Firestore Database 만들기 → 테스트 모드로 시작**
 5. 다시 빌드·설치
@@ -94,7 +94,7 @@ Firestore 구조:
 ## 5. 코드 구조 (제출본 v26 계층 그대로)
 
 ```
-app/src/main/java/com/gelgo/app/
+app/src/main/java/com/geolgo/app/
 ├─ ui/        Compose 화면 · GelgoViewModel — service 만 부른다
 ├─ service/   «control» 서비스: PolicyService · ApprovalService · UsageService · UsageQueryService ·
 │             HomeworkService · TokenGrantService · DeviceControlService · DeviceManagementService ·
