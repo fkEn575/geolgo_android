@@ -1,5 +1,6 @@
 package com.geolgo.app.ui
 
+import com.geolgo.app.domain.DeviceStatus
 import com.geolgo.app.ui.screens.ChildPermissionStep
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
@@ -171,6 +172,15 @@ private fun MainScaffold(
     }
     var permStepDone by rememberSaveable { mutableStateOf(childPermsOk) }
     val showChildPerms = role == Role.CHILD && vm.isFirebase && !(childPermsOk && permStepDone)
+    // 온보딩 마지막(두 폰 모드 보호자): 약속 서명 뒤 관리 기기 등록 (UC-04 · D-170 부모 단독 등록). 등록 완료되면 홈으로
+    var registerLater by rememberSaveable { mutableStateOf(false) }
+    val dev = s.device
+    val showRegister = role == Role.PARENT && vm.isFirebase && promiseReady &&
+        (dev == null || (dev.status == DeviceStatus.PENDING && !registerLater))
+    // 자녀 폰: 보호자가 등록을 시작했고 권한이 이미 다 있으면 바로 보고 → 등록 완료 + 차감 시작 (자녀는 누를 것 없음)
+    LaunchedEffect(role, dev?.status, childPermsOk) {
+        if (role == Role.CHILD && dev?.status == DeviceStatus.PENDING && childPermsOk) vm.reportPermission(quiet = true)
+    }
     LaunchedEffect(promiseReady) {
         if (promiseReady && wasGated) {
             wasGated = false
@@ -202,7 +212,7 @@ private fun MainScaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = { TopBar(s, role, onSettings = { settingsOpen = !settingsOpen }) },
         bottomBar = {
-            if (!showInvite && !showChildPerms) NavigationBar(containerColor = Color.White.copy(alpha = .9f)) {
+            if (!showInvite && !showChildPerms && !showRegister) NavigationBar(containerColor = Color.White.copy(alpha = .9f)) {
                 tabs.forEach { t ->
                     val n = badgeCount(s, role, t)
                     NavigationBarItem(
@@ -229,6 +239,7 @@ private fun MainScaffold(
             if (settingsOpen) SettingsScreen(vm, s, role) { settingsOpen = false }
             else if (showInvite) InviteStep(s) { inviteDone = true }
             else if (showChildPerms) ChildPermissionStep(vm) { permStepDone = true; permRefresh++ }
+            else if (showRegister) RegisterDeviceStep(vm, s) { registerLater = true }
             else when (tab) {
                 Tab.HOME -> if (role == Role.CHILD) ChildHomeScreen(vm, s, go) { settingsOpen = true } else ParentHomeScreen(vm, s, go)
                 Tab.HISTORY -> HistoryScreen(vm, s)
@@ -349,5 +360,37 @@ private fun InviteStep(s: FamilyState, onNext: () -> Unit) {
         Text("연결되면 다음 단계(약속 정하기)로 자동으로 넘어가요.", style = GText.tiny, textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
         GButton("먼저 약속 정하러 가기", onNext, Modifier.fillMaxWidth(), BtnStyle.LINE)
+    }
+}
+
+/** 보호자 온보딩 마지막: 자녀 폰을 관리 기기로 등록. 자녀가 권한을 이미 허용했으면 누르자마자 끝난다 */
+@Composable
+private fun RegisterDeviceStep(vm: GelgoViewModel, s: FamilyState, onLater: () -> Unit) {
+    val pending = s.device?.status == DeviceStatus.PENDING
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.weight(.5f))
+        PinkyFace(110.dp)
+        Text(if (pending) "거의 다 됐어요!" else "마지막 단계예요", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = G.Navy,
+            modifier = Modifier.padding(top = 16.dp))
+        Text(
+            if (pending) "${Josa.call(s.childName)}의 폰에서 확인하고 있어요.\n걸고가 열려 있으면 곧 등록이 끝나요."
+            else "${Josa.call(s.childName)}의 폰을 관리 기기로 등록하면\n약속한 앱을 쓸 때 토큰이 빠지기 시작해요.",
+            style = GText.body, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
+        )
+        if (pending) {
+            Spacer(Modifier.height(18.dp))
+            CircularProgressIndicator(Modifier.size(22.dp), color = G.Navy2, strokeWidth = 2.5.dp)
+        }
+        Spacer(Modifier.weight(1f))
+        if (!pending) {
+            GButton("관리 기기로 등록하기", { vm.registerDevice() }, Modifier.fillMaxWidth())
+        } else {
+            Text("자녀 폰을 지금 쓸 수 없으면 먼저 홈으로 가도 돼요. 등록은 자동으로 끝나요.", style = GText.tiny, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            GButton("홈으로 먼저 가기", onLater, Modifier.fillMaxWidth(), BtnStyle.LINE)
+        }
     }
 }

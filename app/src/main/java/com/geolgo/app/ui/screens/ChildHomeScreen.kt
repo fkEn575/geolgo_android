@@ -102,7 +102,10 @@ fun ChildHomeScreen(vm: GelgoViewModel, s: FamilyState, go: (Tab) -> Unit, openS
                 IconText(Icons.Rounded.Smartphone, "아직 관리 기기로 등록되지 않았어요", GText.bodyBold, tint = G.Navy2)
                 Text("보호자 화면 → 관리 기기 등록 시작을 누른 뒤, 이 폰에서 권한 3개를 허용해야 앱을 쓸 때 토큰이 빠져요.", style = GText.small)
             }
-        } else if (dev.status == DeviceStatus.PENDING || !AppContainer.session.monitorEnabled) {
+        } else if ((dev.status == DeviceStatus.PENDING || !AppContainer.session.monitorEnabled) &&
+            !(DeviceControl.hasUsageAccess() && DeviceControl.hasAccessibility(context) && DeviceControl.canDrawOverlays(context))
+        ) {
+            // 권한이 이미 다 있으면 자동으로 등록·감시가 켜지므로 팝업·카드를 띄우지 않는다
             // 보호자가 등록을 시작했으면 크게 팝업으로 먼저 알린다 (나중에를 누르면 아래 카드로 남는다)
             var popupDismissed by rememberSaveable(dev.status) { mutableStateOf(false) }
             var wizardOpen by remember { mutableStateOf(false) }
