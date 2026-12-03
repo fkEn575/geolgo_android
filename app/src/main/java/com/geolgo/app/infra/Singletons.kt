@@ -119,6 +119,11 @@ class SessionStore(context: Context) {
         get() = prefs.getString("role", null)
         set(v) = prefs.edit().putString("role", v).apply()
 
+    /** 이 폰이 [자녀로 시작하기]에서 초대 코드로 연결한 진짜 자녀 폰인지 (권한 온보딩은 이 폰에서만) */
+    var joinedAsChild: Boolean
+        get() = prefs.getBoolean("joinedAsChild", false)
+        set(v) = prefs.edit().putBoolean("joinedAsChild", v).apply()
+
     /** 이 폰을 자녀 관리 기기로 감시할지 */
     var monitorEnabled: Boolean
         get() = prefs.getBoolean("monitor", false)

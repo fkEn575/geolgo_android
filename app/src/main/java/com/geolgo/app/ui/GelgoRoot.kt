@@ -171,7 +171,9 @@ private fun MainScaffold(
         DeviceControl.hasUsageAccess() && DeviceControl.hasAccessibility(context) && DeviceControl.canDrawOverlays(context)
     }
     var permStepDone by rememberSaveable { mutableStateOf(childPermsOk) }
-    val showChildPerms = role == Role.CHILD && vm.isFirebase && !(childPermsOk && permStepDone)
+    // 조건: 자녀 역할 + 두 폰 모드 + 이 폰이 [자녀로 시작하기]에서 코드로 연결한 폰. 보호자 폰에서 시연용으로 자녀 화면으로 바꾸거나
+    // 예전에 저장된 자녀 상태로 열렸을 때는 띄우지 않는다
+    val showChildPerms = role == Role.CHILD && vm.isFirebase && vm.joinedAsChild && !(childPermsOk && permStepDone)
     // 온보딩 마지막(두 폰 모드 보호자): 약속 서명 뒤 관리 기기 등록 (UC-04 · D-170 부모 단독 등록). 등록 완료되면 홈으로
     var registerLater by rememberSaveable { mutableStateOf(false) }
     val dev = s.device

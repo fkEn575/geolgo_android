@@ -119,6 +119,7 @@ class GelgoViewModel(app: Application) : AndroidViewModel(app) {
                 withTimeoutOrNull(10_000) { store.state.filterNotNull().first() }
                     ?: return@launch toast("가족 정보를 불러오지 못했어요")
                 AppContainer.familyLink.redeemInvite(childName)
+                session.joinedAsChild = true
                 setRole(Role.CHILD)
                 _hasSession.value = true
                 toast("가족과 연결됐어요!")
@@ -339,6 +340,8 @@ class GelgoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val installId: String get() = session.installId
+    /** 초대 코드로 연결한 자녀 폰인지 (시연용 역할 바꾸기나 예전 저장 상태로는 권한 온보딩을 띄우지 않는다) */
+    val joinedAsChild: Boolean get() = session.joinedAsChild
 
     // ───────────── 구독 (UC-10, 결제는 가짜) ─────────────
 
