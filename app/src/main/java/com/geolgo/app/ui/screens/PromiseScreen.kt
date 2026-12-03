@@ -8,6 +8,7 @@ import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Add
 import com.geolgo.app.ui.components.IconText
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
@@ -88,9 +89,17 @@ fun PromiseScreen(vm: GelgoViewModel, s: FamilyState, role: Role) {
     var signing by remember { mutableStateOf<SignAction?>(null) }
     var applied by remember { mutableStateOf<Int?>(null) }
 
-    val draft = editing
+    // 처음 약속 정하기(두 사람 서명 전, 제안 없음): 보기 화면 없이 바로 정하기 화면. 서명 뒤 '다시 제안하기'도 같은 화면을 쓴다.
+    val firstSetup = !s.agreement.fullySigned && s.pendingRequest == null
+    val draft = editing ?: if (firstSetup) s.agreement else null
     if (draft != null) {
-        RuleEdit(vm, s, draft, onChange = { editing = it }, onCancel = { editing = null }, onSend = { signing = SignAction.PROPOSE })
+        RuleEdit(vm, s, role, draft, firstSetup = firstSetup,
+            onChange = { editing = it }, onCancel = { editing = null },
+            onSend = {
+                // 처음 정할 때 그대로 서명하면 현재 약속에 서명, 바꿨으면 바꾼 약속을 제안(상대가 서명하면 적용)
+                if (firstSetup && draft.sameRulesAs(s.agreement)) signing = SignAction.CURRENT
+                else { editing = draft; signing = SignAction.PROPOSE }
+            })
     } else {
         PromiseView(s, role,
             onEdit = { editing = s.agreement },
@@ -238,7 +247,7 @@ private fun PromiseView(
                     GButton("이 약속에 서명하기", onSignCurrent, Modifier.fillMaxWidth(), icon = Icons.Rounded.Handshake)
                     Spacer(Modifier.height(8.dp))
                 }
-                GButton("약속 바꾸자고 제안하기", onEdit, Modifier.fillMaxWidth(), BtnStyle.GHOST)
+                GButton("약속 다시 제안하기", onEdit, Modifier.fillMaxWidth(), BtnStyle.GHOST, icon = Icons.Rounded.Edit)
             }
         }
         Text("약속은 보호자와 자녀가 모두 서명해야 적용돼요. 바꿀 때도 다시 서명해요. 이전 약속은 지워지지 않고 버전으로 남아요.",
@@ -297,16 +306,18 @@ private fun SigBox(modifier: Modifier, who: String, sig: Signature?) {
 
 @Composable
 private fun RuleEdit(
-    vm: GelgoViewModel, s: FamilyState, d: AgreementVersion,
+    vm: GelgoViewModel, s: FamilyState, role: Role, d: AgreementVersion, firstSetup: Boolean,
     onChange: (AgreementVersion) -> Unit, onCancel: () -> Unit, onSend: () -> Unit,
 ) {
     var addOpen by remember { mutableStateOf(false) }
+    val mySigned = firstSetup && s.agreement.signedBy(role) != null
     ScreenColumn {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!firstSetup) Row(verticalAlignment = Alignment.CenterVertically) {
             GButton("‹ 취소", onCancel, style = BtnStyle.LINE, small = true)
         }
-        Text("약속 바꾸기", style = GText.display, modifier = Modifier.padding(top = 10.dp))
-        Text("바꾸고 싶은 값을 고른 뒤 서명해서 보내요.", style = GText.small)
+        Text(if (firstSetup) "약속 정하기" else "약속 다시 제안하기", style = GText.display, modifier = Modifier.padding(top = 10.dp))
+        Text(if (firstSetup) "토큰, 제한할 앱, 시간대를 정하고 서명해요. 두 사람 모두 서명하면 시작돼요."
+             else "바꾸고 싶은 값을 고른 뒤 서명해서 보내요. 상대도 서명하면 새 약속이 적용돼요.", style = GText.small)
 
         SectionTitle("1. 하루 기본 토큰")
         GCard {
@@ -314,8 +325,12 @@ private fun RuleEdit(
             ConversionPreview(d, d.dailyBaseTokens)
         }
 
-        SectionTitle("2. 앱 배수", "0 = 무료")
+        SectionTitle("2. 제한할 앱", "${Josa.call(s.childName)}의 폰 앱")
         GCard {
+            GButton("제한할 앱 추가하기", { addOpen = true }, Modifier.fillMaxWidth(), BtnStyle.YELLOW, icon = Icons.Rounded.Add)
+            Text("배수가 클수록 토큰이 빨리 줄어요. 무료(0)는 토큰을 안 써요. 필요 없는 앱은 [빼기]로 지워요.",
+                style = GText.tiny, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+            if (d.appRules.isEmpty()) Text("아직 넣은 앱이 없어요.", style = GText.body, modifier = Modifier.padding(vertical = 8.dp))
             d.appRules.forEachIndexed { i, a ->
                 Column(Modifier.padding(vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -330,8 +345,6 @@ private fun RuleEdit(
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            GButton("+ 앱 추가", { addOpen = true }, Modifier.fillMaxWidth(), BtnStyle.GHOST, small = true)
         }
 
         SectionTitle("3. 시간대 배수")
@@ -353,8 +366,16 @@ private fun RuleEdit(
         }
 
         Spacer(Modifier.height(16.dp))
-        GButton("서명하고 제안 보내기", onSend, Modifier.fillMaxWidth(), enabled = !d.sameRulesAs(s.agreement), icon = Icons.Rounded.Edit)
-        if (d.sameRulesAs(s.agreement)) Text("아직 바뀐 내용이 없어요", style = GText.tiny, modifier = Modifier.padding(top = 6.dp))
+        if (firstSetup) {
+            val same = d.sameRulesAs(s.agreement)
+            GButton(if (same) "이 약속에 서명하기" else "바꾼 약속에 서명하기", onSend, Modifier.fillMaxWidth(),
+                enabled = !(same && mySigned), icon = Icons.Rounded.Handshake)
+            if (same && mySigned) Text("서명했어요. 상대의 서명을 기다리고 있어요. 바꾸고 싶으면 위에서 고친 뒤 다시 서명해요.",
+                style = GText.tiny, modifier = Modifier.padding(top = 6.dp))
+        } else {
+            GButton("서명하고 제안 보내기", onSend, Modifier.fillMaxWidth(), enabled = !d.sameRulesAs(s.agreement), icon = Icons.Rounded.Edit)
+            if (d.sameRulesAs(s.agreement)) Text("아직 바뀐 내용이 없어요", style = GText.tiny, modifier = Modifier.padding(top = 6.dp))
+        }
     }
 
     if (addOpen) {
