@@ -245,11 +245,29 @@ object FamilyCommands {
     fun signCurrentAgreement(s: FamilyState, role: Role, imagePng: String?, now: Long): FamilyState {
         if (s.agreement.signedBy(role) != null) return s
         val sig = Signatures.create(role, s.agreement, imagePng, now)
-        return s.copy(agreement = s.agreement.copy(signatures = s.agreement.signatures + sig))
+        // 첫 약속에는 제안이 없다 (예전 상태에 남은 제안은 정리)
+        val req = if (s.agreement.fullySigned) s.pendingRequest else null
+        return s.copy(agreement = s.agreement.copy(signatures = s.agreement.signatures + sig), pendingRequest = req)
+    }
+
+    /**
+     * 첫 약속 정하기 (두 사람 서명 전, 온보딩): 보호자가 직접 고친다. 제안이 아니라 현재 약속(v1)을 바로 바꾸고,
+     * 내용이 바뀌면 이미 한 서명은 지운다(바뀐 내용에 다시 서명). 서명이 끝난 뒤에는 제안·합의로만 바꾼다.
+     */
+    fun setupAgreement(s: FamilyState, draft: AgreementVersion): FamilyState {
+        if (s.agreement.fullySigned) throw DomainException("이미 두 사람이 서명한 약속이에요. 다시 제안해서 바꿔요")
+        validate(draft)
+        if (draft.sameRulesAs(s.agreement)) return s
+        return s.copy(
+            agreement = s.agreement.copy(dailyBaseTokens = draft.dailyBaseTokens, studyRewardRate = draft.studyRewardRate,
+                appRules = draft.appRules, timeSlots = draft.timeSlots, signatures = emptyList()),
+            pendingRequest = null,
+        )
     }
 
     /** proposeRule(childId, rules): 합의 요청 «create» + 제안자 서명. 양쪽 서명 전에는 기존 약정 유지(1-6) */
     fun proposeAgreement(s: FamilyState, by: Role, draft: AgreementVersion, imagePng: String?, now: Long): FamilyState {
+        if (!s.agreement.fullySigned) throw DomainException("첫 약속은 두 사람이 서명한 뒤에 다시 제안할 수 있어요")
         if (s.pendingRequest != null) throw DomainException("이미 서명을 기다리는 제안이 있어요")
         if (draft.sameRulesAs(s.agreement)) throw DomainException("바뀐 내용이 없어요")
         validate(draft)
@@ -316,7 +334,16 @@ object FamilyCommands {
     /** 자녀 폰이 가족에 연결되면 설치 앱 목록만 먼저 올린다 (관리 기기 등록 전, 약속에 넣을 앱 고르기용). 권한·등록 상태는 건드리지 않는다 */
     fun reportApps(s: FamilyState, apps: List<DeviceApp>): FamilyState {
         val sorted = apps.distinctBy { it.packageName }.sortedBy { it.label }
-        return if (sorted.isEmpty() || sorted == s.deviceApps) s else s.copy(deviceApps = sorted)
+        if (sorted.isEmpty()) return s
+        var next = if (sorted == s.deviceApps) s else s.copy(deviceApps = sorted)
+        // 첫 약속(서명 전): 기본 약속 앱 중 자녀 폰에 실제로 깔린 앱만 남긴다. 나머지는 보호자가 [제한할 앱 추가하기]로 넣는다
+        val a = next.agreement
+        if (!a.fullySigned) {
+            val installed = sorted.mapTo(HashSet()) { it.packageName }
+            val kept = a.appRules.filter { it.packageName in installed }
+            if (kept != a.appRules) next = next.copy(agreement = a.copy(appRules = kept, signatures = emptyList()))
+        }
+        return next
     }
 
     fun unregisterDevice(s: FamilyState): FamilyState = if (s.device == null) s else s.copy(device = null)

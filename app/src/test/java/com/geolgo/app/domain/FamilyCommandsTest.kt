@@ -22,6 +22,10 @@ class FamilyCommandsTest {
             FamilyCommands.setPlan(it, plan, t0)
         }
 
+    /** 첫 약속에 두 사람 모두 서명한 상태 — 이때부터 제안으로 바꿀 수 있다 */
+    private fun signedFresh(): FamilyState =
+        FamilyCommands.signCurrentAgreement(FamilyCommands.signCurrentAgreement(fresh(), Role.PARENT, null, t0), Role.CHILD, null, t0)
+
     private fun withBalance(s: FamilyState, n: Int) = FamilyCommands.demoSetBalance(s, n, t0)
     private fun bal(s: FamilyState) = LedgerMath.balance(s)
 
@@ -62,7 +66,7 @@ class FamilyCommandsTest {
     // ───── 기능 1 · 계획 합의 ─────
 
     @Test fun `1-1 1-6 한쪽만_서명하면_적용되지_않고_기존_약정_유지`() {
-        var s = fresh()
+        var s = signedFresh()
         val draft = s.agreement.copy(dailyBaseTokens = 90)
         s = FamilyCommands.proposeAgreement(s, Role.CHILD, draft, null, t0)
         assertEquals(1, s.agreement.version)
@@ -71,7 +75,7 @@ class FamilyCommandsTest {
     }
 
     @Test fun `1-5 양쪽_서명하면_새_버전_이전_버전_불변`() {
-        var s = fresh()
+        var s = signedFresh()
         val draft = s.agreement.copy(dailyBaseTokens = 90)
         expectDomainError { FamilyCommands.proposeAgreement(s, Role.CHILD, s.agreement, null, t0) } // 바뀐 것 없음
         s = FamilyCommands.proposeAgreement(s, Role.CHILD, draft, null, t0)
@@ -87,8 +91,21 @@ class FamilyCommandsTest {
         assertEquals(64, s.agreement.signatures[0].signatureHash.length)
     }
 
+    @Test fun 첫_약속은_제안_없이_바로_고치고_고치면_서명은_다시() {
+        var s = FamilyCommands.signCurrentAgreement(fresh(), Role.CHILD, null, t0)
+        expectDomainError { FamilyCommands.proposeAgreement(s, Role.PARENT, s.agreement.copy(dailyBaseTokens = 90), null, t0) }
+        s = FamilyCommands.setupAgreement(s, s.agreement.copy(dailyBaseTokens = 90))
+        assertNull(s.pendingRequest)
+        assertEquals(1, s.agreement.version)
+        assertEquals(90, s.agreement.dailyBaseTokens)
+        assertNull(s.agreement.signedBy(Role.CHILD)) // 바뀐 내용에 다시 서명
+        s = FamilyCommands.signCurrentAgreement(FamilyCommands.signCurrentAgreement(s, Role.PARENT, null, t0), Role.CHILD, null, t0)
+        assertTrue(s.agreement.fullySigned)
+        expectDomainError { FamilyCommands.setupAgreement(s, s.agreement.copy(dailyBaseTokens = 30)) }
+    }
+
     @Test fun `1-2 앱_배수는_0_1_2_3만_3점5는_거부`() {
-        val s = fresh()
+        val s = signedFresh()
         val bad = s.agreement.copy(appRules = s.agreement.appRules.map { if (it.packageName == yt) it.copy(multiplier = 3.5) else it })
         expectDomainError { FamilyCommands.proposeAgreement(s, Role.PARENT, bad, null, t0) }
         val ok = s.agreement.copy(appRules = s.agreement.appRules.map { if (it.packageName == yt) it.copy(multiplier = 3.0) else it })

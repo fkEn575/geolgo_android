@@ -299,6 +299,9 @@ class GelgoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun signCurrent(role: Role, png: String?) = run("서명했어요") { AppContainer.policy.signCurrent(role, png) }
 
+    /** 첫 약속 정하기: 고칠 때마다 바로 저장 → 자녀 폰에도 실시간으로 보인다 */
+    fun setupAgreement(draft: AgreementVersion) = run { AppContainer.policy.setupAgreement(draft) }
+
     fun propose(role: Role, draft: AgreementVersion, png: String?) =
         run("약속 변경을 제안했어요") { AppContainer.policy.proposeRule(role, draft, png) }
 

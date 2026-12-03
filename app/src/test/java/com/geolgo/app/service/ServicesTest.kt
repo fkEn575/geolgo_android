@@ -167,6 +167,8 @@ class ServicesTest {
 
     @Test fun `UC03 서비스_흐름_제안_승인`() = runBlocking {
         val store = MemStore(); val ledger = TokenLedger(store)
+        PolicyService(ledger, push).signCurrent(Role.PARENT, null)
+        PolicyService(ledger, push).signCurrent(Role.CHILD, null) // 첫 약속 서명 뒤부터 제안
         val draft = store.state.value!!.agreement.copy(dailyBaseTokens = 90)
         PolicyService(ledger, push).proposeRule(Role.PARENT, draft, null)
         val req = store.state.value!!.pendingRequest!!

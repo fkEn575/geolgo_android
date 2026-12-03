@@ -42,6 +42,10 @@ class PolicyService(private val ledger: TokenLedger, private val push: IPushSend
         return s
     }
 
+    /** 첫 약속 정하기 (서명 전, 보호자가 직접 고침 — 제안 아님) */
+    suspend fun setupAgreement(rules: AgreementVersion): FamilyState =
+        ledger.execute { st, _ -> FamilyCommands.setupAgreement(st, rules) }
+
     /** 처음 약속(v1) 서명 */
     suspend fun signCurrent(role: Role, signaturePng: String?): FamilyState =
         ledger.execute { st, now -> FamilyCommands.signCurrentAgreement(st, role, signaturePng, now) }

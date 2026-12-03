@@ -89,17 +89,16 @@ fun PromiseScreen(vm: GelgoViewModel, s: FamilyState, role: Role) {
     var signing by remember { mutableStateOf<SignAction?>(null) }
     var applied by remember { mutableStateOf<Int?>(null) }
 
-    // 처음 약속 정하기(두 사람 서명 전, 제안 없음): 보기 화면 없이 바로 정하기 화면. 서명 뒤 '다시 제안하기'도 같은 화면을 쓴다.
-    val firstSetup = !s.agreement.fullySigned && s.pendingRequest == null
-    val draft = editing ?: if (firstSetup) s.agreement else null
-    if (draft != null) {
-        RuleEdit(vm, s, role, draft, firstSetup = firstSetup,
-            onChange = { editing = it }, onCancel = { editing = null },
-            onSend = {
-                // 처음 정할 때 그대로 서명하면 현재 약속에 서명, 바꿨으면 바꾼 약속을 제안(상대가 서명하면 적용)
-                if (firstSetup && draft.sameRulesAs(s.agreement)) signing = SignAction.CURRENT
-                else { editing = draft; signing = SignAction.PROPOSE }
-            })
+    // 첫 약속(두 사람 서명 전, 온보딩)에는 제안이 없다: 보호자가 정하기 화면에서 바로 고치고(고칠 때마다 저장 → 자녀 폰에 실시간),
+    // 자녀는 그 약속을 보고 서명한다. 두 사람이 서명한 뒤 [약속 다시 제안하기]부터 같은 화면으로 제안·합의한다.
+    val firstSetup = !s.agreement.fullySigned
+    val draft = editing
+    if (firstSetup && role == Role.PARENT) {
+        RuleEdit(vm, s, role, s.agreement, firstSetup = true,
+            onChange = { vm.setupAgreement(it) }, onCancel = {}, onSend = { signing = SignAction.CURRENT })
+    } else if (!firstSetup && draft != null) {
+        RuleEdit(vm, s, role, draft, firstSetup = false,
+            onChange = { editing = it }, onCancel = { editing = null }, onSend = { signing = SignAction.PROPOSE })
     } else {
         PromiseView(s, role,
             onEdit = { editing = s.agreement },
@@ -144,15 +143,16 @@ private fun PromiseView(
     s: FamilyState, role: Role,
     onEdit: () -> Unit, onSignCurrent: () -> Unit, onSignProposal: () -> Unit, onWithdraw: (String) -> Unit,
 ) {
-    val req = s.pendingRequest
     val cur = s.agreement
+    val req = if (cur.fullySigned) s.pendingRequest else null // 첫 약속에는 제안이 없다
     val view = req?.proposal ?: cur
     val other = if (role == Role.CHILD) Role.PARENT else Role.CHILD
     val hour = LedgerMath.currentHour(s, System.currentTimeMillis())
 
     ScreenColumn {
         if (req == null) PinkyTalk(Mood.PROMISE, rich(
-            if (role == Role.CHILD) "${Josa.pick(s.parentName, "이랑", "랑")} 새끼손가락 걸고 정한 약속이야. 바꾸고 싶으면 **제안**해 봐!"
+            if (!cur.fullySigned) "${Josa.pick(s.parentName, "이", "가")} 정한 첫 약속이야. 읽어 보고 **서명**해 줘! 바꾸고 싶은 건 둘 다 서명한 뒤에 제안할 수 있어."
+            else if (role == Role.CHILD) "${Josa.pick(s.parentName, "이랑", "랑")} 새끼손가락 걸고 정한 약속이야. 바꾸고 싶으면 **제안**해 봐!"
             else "${Josa.call(s.childName)}와 함께 서명한 약속이에요. 바꿀 때도 두 사람 모두 서명해요."))
         Text("우리 가족 약속", style = GText.display, modifier = Modifier.padding(bottom = 10.dp))
 
@@ -247,7 +247,8 @@ private fun PromiseView(
                     GButton("이 약속에 서명하기", onSignCurrent, Modifier.fillMaxWidth(), icon = Icons.Rounded.Handshake)
                     Spacer(Modifier.height(8.dp))
                 }
-                GButton("약속 다시 제안하기", onEdit, Modifier.fillMaxWidth(), BtnStyle.GHOST, icon = Icons.Rounded.Edit)
+                if (cur.fullySigned) GButton("약속 다시 제안하기", onEdit, Modifier.fillMaxWidth(), BtnStyle.GHOST, icon = Icons.Rounded.Edit)
+                else if (cur.signedBy(role) != null) Text("서명했어요. ${s.nameOf(other)}의 서명을 기다리고 있어요.", style = GText.body)
             }
         }
         Text("약속은 보호자와 자녀가 모두 서명해야 적용돼요. 바꿀 때도 다시 서명해요. 이전 약속은 지워지지 않고 버전으로 남아요.",
@@ -316,7 +317,7 @@ private fun RuleEdit(
             GButton("‹ 취소", onCancel, style = BtnStyle.LINE, small = true)
         }
         Text(if (firstSetup) "약속 정하기" else "약속 다시 제안하기", style = GText.display, modifier = Modifier.padding(top = 10.dp))
-        Text(if (firstSetup) "토큰, 제한할 앱, 시간대를 정하고 서명해요. 두 사람 모두 서명하면 시작돼요."
+        Text(if (firstSetup) "토큰, 제한할 앱, 시간대를 정하고 서명해요. ${Josa.call(s.childName)}는 보고 서명해요."
              else "바꾸고 싶은 값을 고른 뒤 서명해서 보내요. 상대도 서명하면 새 약속이 적용돼요.", style = GText.small)
 
         SectionTitle("1. 하루 기본 토큰")
@@ -367,10 +368,10 @@ private fun RuleEdit(
 
         Spacer(Modifier.height(16.dp))
         if (firstSetup) {
-            val same = d.sameRulesAs(s.agreement)
-            GButton(if (same) "이 약속에 서명하기" else "바꾼 약속에 서명하기", onSend, Modifier.fillMaxWidth(),
-                enabled = !(same && mySigned), icon = Icons.Rounded.Handshake)
-            if (same && mySigned) Text("서명했어요. 상대의 서명을 기다리고 있어요. 바꾸고 싶으면 위에서 고친 뒤 다시 서명해요.",
+            GButton(if (mySigned) "서명했어요" else "이 약속에 서명하기", onSend, Modifier.fillMaxWidth(),
+                enabled = !mySigned, icon = Icons.Rounded.Handshake)
+            Text(if (mySigned) "${Josa.call(s.childName)}의 서명을 기다리고 있어요. 여기서 고치면 두 사람 모두 다시 서명해요."
+                 else "고친 내용은 ${Josa.call(s.childName)}의 폰에도 바로 보여요. 두 사람 모두 서명하면 약속이 시작돼요.",
                 style = GText.tiny, modifier = Modifier.padding(top = 6.dp))
         } else {
             GButton("서명하고 제안 보내기", onSend, Modifier.fillMaxWidth(), enabled = !d.sameRulesAs(s.agreement), icon = Icons.Rounded.Edit)
