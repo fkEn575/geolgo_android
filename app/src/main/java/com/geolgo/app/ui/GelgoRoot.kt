@@ -177,6 +177,9 @@ private fun MainScaffold(
     val dev = s.device
     val showRegister = role == Role.PARENT && vm.isFirebase && promiseReady &&
         (dev == null || (dev.status == DeviceStatus.PENDING && !registerLater))
+    // 온보딩 마지막(두 폰 모드 자녀): 약속 서명 뒤 보호자가 관리 기기 등록을 끝낼 때까지 대기. 등록되면 자동으로 홈
+    val showChildWait = role == Role.CHILD && vm.isFirebase && vm.joinedAsChild && promiseReady &&
+        !showChildPerms && dev?.status != DeviceStatus.ACTIVE
     // 자녀 폰: 보호자가 등록을 시작했고 권한이 이미 다 있으면 바로 보고 → 등록 완료 + 차감 시작 (자녀는 누를 것 없음)
     LaunchedEffect(role, dev?.status, childPermsOk) {
         if (role == Role.CHILD && dev?.status == DeviceStatus.PENDING && childPermsOk) vm.reportPermission(quiet = true)
@@ -212,7 +215,7 @@ private fun MainScaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = { TopBar(s, role, onSettings = { settingsOpen = !settingsOpen }) },
         bottomBar = {
-            if (!showInvite && !showChildPerms && !showRegister) NavigationBar(containerColor = Color.White.copy(alpha = .9f)) {
+            if (!showInvite && !showChildPerms && !showRegister && !showChildWait) NavigationBar(containerColor = Color.White.copy(alpha = .9f)) {
                 tabs.forEach { t ->
                     val n = badgeCount(s, role, t)
                     NavigationBarItem(
@@ -240,6 +243,7 @@ private fun MainScaffold(
             else if (showInvite) InviteStep(s) { inviteDone = true }
             else if (showChildPerms) ChildPermissionStep(vm) { permStepDone = true; permRefresh++ }
             else if (showRegister) RegisterDeviceStep(vm, s) { registerLater = true }
+            else if (showChildWait) ChildWaitRegisterStep(s)
             else when (tab) {
                 Tab.HOME -> if (role == Role.CHILD) ChildHomeScreen(vm, s, go) { settingsOpen = true } else ParentHomeScreen(vm, s, go)
                 Tab.HISTORY -> HistoryScreen(vm, s)
@@ -392,5 +396,29 @@ private fun RegisterDeviceStep(vm: GelgoViewModel, s: FamilyState, onLater: () -
             Spacer(Modifier.height(10.dp))
             GButton("홈으로 먼저 가기", onLater, Modifier.fillMaxWidth(), BtnStyle.LINE)
         }
+    }
+}
+
+/** 자녀 온보딩 마지막: 보호자가 이 폰을 관리 기기로 등록할 때까지 기다린다 (등록되면 바로 홈) */
+@Composable
+private fun ChildWaitRegisterStep(s: FamilyState) {
+    val pending = s.device?.status == DeviceStatus.PENDING
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.weight(.6f))
+        PinkyFace(120.dp)
+        Text("조금만 기다려 줘!", fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, color = G.Navy,
+            modifier = Modifier.padding(top = 18.dp))
+        Text(
+            if (pending) "${Josa.pick(s.parentName, "이", "가")} 등록을 시작했어요.\n곧 끝나요!"
+            else "${Josa.pick(s.parentName, "이", "가")} 이 폰을 관리 기기로 등록하면\n바로 걸고를 쓸 수 있어요.",
+            style = GText.body, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
+        )
+        Spacer(Modifier.height(20.dp))
+        CircularProgressIndicator(Modifier.size(22.dp), color = G.Navy2, strokeWidth = 2.5.dp)
+        Spacer(Modifier.weight(1f))
+        Text("${s.parentName} 폰의 걸고에서 [관리 기기로 등록하기]를 누르면 돼요.", style = GText.tiny, textAlign = TextAlign.Center)
     }
 }
