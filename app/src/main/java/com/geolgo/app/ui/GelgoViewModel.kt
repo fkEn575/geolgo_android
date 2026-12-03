@@ -332,6 +332,12 @@ class GelgoViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { runCatching { AppIconSync.upload(ctx) } }
     }
 
+    /** 자녀 폰: 설치 앱 아이콘만 먼저 올린다. 권한이 없어도 되고, 가족에 연결되는 즉시 부른다 (보호자 약속 화면용) */
+    fun syncAppIcons() {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch { runCatching { AppIconSync.upload(ctx) } }
+    }
+
     val installId: String get() = session.installId
 
     // ───────────── 구독 (UC-10, 결제는 가짜) ─────────────

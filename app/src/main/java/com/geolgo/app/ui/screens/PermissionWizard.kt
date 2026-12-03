@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -45,6 +46,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.geolgo.app.device.DeviceControl
+import com.geolgo.app.infra.AppContainer
 import com.geolgo.app.ui.GelgoViewModel
 import com.geolgo.app.ui.components.BtnStyle
 import com.geolgo.app.ui.components.GButton
@@ -101,7 +103,7 @@ private fun Perm.granted(ctx: Context): Boolean = when (this) {
  * (사용 정보 · 접근성 · 다른 앱 위에 표시는 안드로이드가 앱 안에서 바로 켜는 것을 막아 두어서, 해당 설정 화면까지만 데려다준다.)
  */
 @Composable
-fun PermissionWizard(vm: GelgoViewModel, onClose: () -> Unit) {
+fun PermissionWizard(vm: GelgoViewModel, allowLater: Boolean = true, onClose: () -> Unit) {
     val context = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
@@ -115,7 +117,11 @@ fun PermissionWizard(vm: GelgoViewModel, onClose: () -> Unit) {
     val current = remember(refresh, skipped) { all.firstOrNull { !it.granted(context) && it.name !in skipped } }
     val requiredOk = remember(refresh) { all.filter { it.required }.all { it.granted(context) } }
 
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // 온보딩(allowLater = false)에서는 뒤로 가기·바깥 누르기로 닫히지 않는다
+    Dialog(
+        onDismissRequest = { if (allowLater) onClose() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = allowLater, dismissOnClickOutside = allowLater),
+    ) {
         Column(
             Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(G.Cream)
                 .padding(horizontal = 22.dp, vertical = 26.dp),
@@ -143,7 +149,10 @@ fun PermissionWizard(vm: GelgoViewModel, onClose: () -> Unit) {
                     style = GText.body, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 22.dp),
                 )
                 GButton("시작하기", {
-                    if (requiredOk) { DeviceControl.startMonitor(context); vm.reportPermission() }
+                    // 보호자가 관리 기기 등록을 시작한 뒤라면 바로 감시를 켜고 보고한다 (아니면 등록될 때 자동으로)
+                    if (requiredOk && AppContainer.store.state.value?.device != null) {
+                        DeviceControl.startMonitor(context); vm.reportPermission()
+                    }
                     onClose()
                 }, Modifier.fillMaxWidth())
             } else {
@@ -181,7 +190,7 @@ fun PermissionWizard(vm: GelgoViewModel, onClose: () -> Unit) {
             }, Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GButton("나중에 할게요", onClose, Modifier.weight(1f), BtnStyle.LINE, small = true)
+                if (allowLater) GButton("나중에 할게요", onClose, Modifier.weight(1f), BtnStyle.LINE, small = true)
                 if (!current.required) {
                     GButton("건너뛰기", { skipped = skipped + current.name }, Modifier.weight(1f), BtnStyle.GHOST, small = true)
                 }
@@ -215,4 +224,26 @@ fun DeviceRegisterPopup(parentCall: String, onStart: () -> Unit, onLater: () -> 
             GButton("나중에", onLater, Modifier.fillMaxWidth(), BtnStyle.LINE, small = true)
         }
     }
+}
+
+/** 자녀 온보딩: 초대 코드로 연결되자마자 필수 권한 3개를 허용해야 다음(약속)으로 넘어갈 수 있다 */
+@Composable
+fun ChildPermissionStep(vm: GelgoViewModel, onFinished: () -> Unit) {
+    var wizardOpen by remember { mutableStateOf(true) }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.weight(.6f))
+        PinkyFace(120.dp)
+        Text("가족과 연결됐어요!", fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, color = G.Navy,
+            modifier = Modifier.padding(top = 18.dp))
+        Text(
+            "약속을 지키는 데 필요한 권한 3개를 먼저 허용해 주세요.\n하나씩 안내해 줄게요.",
+            style = GText.body, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
+        )
+        Spacer(Modifier.weight(1f))
+        GButton("권한 설정하기", { wizardOpen = true }, Modifier.fillMaxWidth())
+    }
+    if (wizardOpen) PermissionWizard(vm, allowLater = false) { wizardOpen = false; onFinished() }
 }

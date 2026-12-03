@@ -1,5 +1,14 @@
 package com.geolgo.app.ui
 
+import com.geolgo.app.ui.screens.ChildPermissionStep
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.size
+import com.geolgo.app.domain.Josa
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
 import com.geolgo.app.ui.components.TagKind
 import com.geolgo.app.ui.components.Tag
 import com.geolgo.app.ui.components.PinkyFace
@@ -151,6 +160,17 @@ private fun MainScaffold(
     val promiseReady = s.agreement.fullySigned
     val tab = if (!promiseReady) Tab.PROMISE else Tab.valueOf(tabName).takeIf { it in tabs } ?: Tab.HOME
     var wasGated by rememberSaveable { mutableStateOf(!promiseReady) }
+    // 온보딩 1단계(두 폰 모드 보호자): 가족을 만들면 먼저 초대 코드를 보여 준다. 자녀가 연결되거나 [다음]을 누르면 약속으로
+    var inviteDone by rememberSaveable { mutableStateOf(false) }
+    val showInvite = role == Role.PARENT && vm.isFirebase && !s.childLinked && !promiseReady && !inviteDone
+    // 온보딩 1단계(두 폰 모드 자녀): 초대 코드로 연결되면 필수 권한 3개부터. 허용 전에는 빠져나갈 수 없다
+    var permRefresh by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { permRefresh++ }
+    val childPermsOk = remember(permRefresh) {
+        DeviceControl.hasUsageAccess() && DeviceControl.hasAccessibility(context) && DeviceControl.canDrawOverlays(context)
+    }
+    var permStepDone by rememberSaveable { mutableStateOf(childPermsOk) }
+    val showChildPerms = role == Role.CHILD && vm.isFirebase && !(childPermsOk && permStepDone)
     LaunchedEffect(promiseReady) {
         if (promiseReady && wasGated) {
             wasGated = false
@@ -163,6 +183,8 @@ private fun MainScaffold(
         requestedTab?.let { t -> runCatching { Tab.valueOf(t.uppercase()) }.getOrNull()?.takeIf { it in tabs }?.let { tabName = it.name; settingsOpen = false } }
         onTabConsumed()
     }
+    // 자녀 폰이 가족에 연결되면 곧바로(권한 설정 전에) 앱 아이콘을 올린다 → 보호자가 약속을 만들 때 아이콘이 보인다
+    LaunchedEffect(role, s.familyId) { if (role == Role.CHILD && vm.isFirebase) vm.syncAppIcons() }
     // 자녀 폰이 관리 기기로 등록되고 권한 3개가 모두 허용되면 감시를 자동으로 켠다 (UC-04: 권한 허용 = 등록 완료)
     // 이미 켜 둔 폰은 앱을 열 때 서비스가 살아 있는지 다시 확인한다
     LaunchedEffect(role, s.device?.status) {
@@ -180,7 +202,7 @@ private fun MainScaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = { TopBar(s, role, onSettings = { settingsOpen = !settingsOpen }) },
         bottomBar = {
-            NavigationBar(containerColor = Color.White.copy(alpha = .9f)) {
+            if (!showInvite && !showChildPerms) NavigationBar(containerColor = Color.White.copy(alpha = .9f)) {
                 tabs.forEach { t ->
                     val n = badgeCount(s, role, t)
                     NavigationBarItem(
@@ -205,6 +227,8 @@ private fun MainScaffold(
         Box(Modifier.padding(pad)) {
             val go: (Tab) -> Unit = { tabName = it.name; settingsOpen = false }
             if (settingsOpen) SettingsScreen(vm, s, role) { settingsOpen = false }
+            else if (showInvite) InviteStep(s) { inviteDone = true }
+            else if (showChildPerms) ChildPermissionStep(vm) { permStepDone = true; permRefresh++ }
             else when (tab) {
                 Tab.HOME -> if (role == Role.CHILD) ChildHomeScreen(vm, s, go) { settingsOpen = true } else ParentHomeScreen(vm, s, go)
                 Tab.HISTORY -> HistoryScreen(vm, s)
@@ -279,10 +303,51 @@ private fun PromiseOnboardingBanner(s: FamilyState, role: Role, twoPhones: Boole
                 },
                 style = GText.small, modifier = Modifier.padding(top = 2.dp),
             )
+            if (role == Role.PARENT && twoPhones && !s.childLinked) {
+                Text("초대 코드 ${s.inviteCode} · ${s.childName} 연결 기다리는 중", style = GText.small.copy(color = G.Navy, fontWeight = FontWeight.Bold),
+                    modifier = Modifier.padding(top = 4.dp))
+            }
             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Tag(if (parentOk) "보호자 서명 완료" else "보호자 서명 전", if (parentOk) TagKind.GREEN else TagKind.NEUTRAL)
                 Tag(if (childOk) "자녀 서명 완료" else "자녀 서명 전", if (childOk) TagKind.GREEN else TagKind.NEUTRAL)
             }
         }
+    }
+}
+
+/** 가족을 만든 직후: 초대 코드를 크게 보여 주고, 자녀 폰이 연결되면 자동으로 약속 단계로 넘어간다 */
+@Composable
+private fun InviteStep(s: FamilyState, onNext: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(s.childLinked) { if (s.childLinked) onNext() }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.weight(.5f))
+        PinkyFace(110.dp)
+        Text("우리 가족이 만들어졌어요!", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = G.Navy,
+            modifier = Modifier.padding(top = 16.dp))
+        Text("${Josa.call(s.childName)}의 폰에서 걸고를 열고 [자녀로 시작하기]에\n아래 코드를 넣어 주세요.",
+            style = GText.body, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 22.dp))
+        Text(
+            s.inviteCode.chunked(3).joinToString(" "), fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, color = G.Navy,
+            letterSpacing = 4.sp,
+            modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(Color.White).padding(horizontal = 28.dp, vertical = 14.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        GButton(if (copied) "복사했어요" else "코드 복사하기", {
+            clipboard.setText(AnnotatedString(s.inviteCode)); copied = true
+        }, style = BtnStyle.GHOST, small = true)
+        Spacer(Modifier.height(18.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(16.dp), color = G.Navy2, strokeWidth = 2.dp)
+            Text("${Josa.call(s.childName)}의 폰 연결을 기다리는 중…", style = GText.small, modifier = Modifier.padding(start = 8.dp))
+        }
+        Spacer(Modifier.weight(1f))
+        Text("연결되면 다음 단계(약속 정하기)로 자동으로 넘어가요.", style = GText.tiny, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(10.dp))
+        GButton("먼저 약속 정하러 가기", onNext, Modifier.fillMaxWidth(), BtnStyle.LINE)
     }
 }
