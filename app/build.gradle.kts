@@ -12,11 +12,11 @@ if (file("google-services.json").exists()) {
 }
 
 android {
-    namespace = "com.gelgo.app"
+    namespace = "com.geolgo.app"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.gelgo.app"
+        applicationId = "com.geolgo.app"
         minSdk = 26
         targetSdk = 34
         versionCode = 1
@@ -37,6 +37,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true // 시연 도구는 BuildConfig.DEBUG 에서만 (원장 불변식 보호)
     }
 }
 
@@ -49,6 +50,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended") // 이모지 대신 쓰는 단색 아이콘 (UI 개편 2단계)
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.core:core-ktx:1.13.1")

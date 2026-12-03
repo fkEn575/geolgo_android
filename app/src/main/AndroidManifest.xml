@@ -5,17 +5,19 @@
     <!-- Firebase 동기화 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- 자녀 기기: 지금 켜진 앱 감지 (설정 화면에서 사용자가 직접 허용) -->
+    <!-- 권한 ① 사용 정보: 지금 켜진 앱 감지 (설정 화면에서 사용자가 직접 허용) -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
-    <!-- 자녀 기기: 다른 앱 위에 잠금·3초 고민 화면 표시 -->
+    <!-- 권한 ③ 다른 앱 위에 표시: 3초 팝업 · 경고 · 차단 화면. 기기 관리자 권한은 받지 않는다(우회 감지 범위 밖) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 감시 서비스 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 배터리 최적화 예외를 시스템 확인 창으로 요청 (감시 서비스 유지) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- 설치된 앱 목록(약속에 앱 추가할 때) -->
     <queries>
@@ -26,6 +28,13 @@
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
+        <!-- 기본 약속에 들어 있는 앱: 설치돼 있으면 진짜 아이콘을 보여 준다 -->
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.instagram.android" />
+        <package android:name="com.kakao.talk" />
+        <package android:name="com.supercell.brawlstars" />
+        <package android:name="com.nhn.android.webtoon" />
+        <package android:name="com.duolingo" />
     </queries>
 
     <application
@@ -48,23 +57,46 @@
             </intent-filter>
         </activity>
 
-        <!-- 잔액 0일 때 관리 앱 위에 뜨는 잠금 화면 -->
+        <!-- 잔액 0 이하일 때 관리 앱 위에 뜨는 차단 화면 -->
         <activity
             android:name=".device.LockActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="com.gelgo.app.overlay"
+            android:taskAffinity="com.geolgo.app.overlay"
             android:theme="@style/Theme.Gelgo.Overlay" />
 
-        <!-- 유료 배수 앱을 열 때 뜨는 "3초만 생각해요" 화면 -->
+        <!-- 고차감 앱을 열 때 뜨는 3초 고뇌 팝업 -->
         <activity
             android:name=".device.PauseActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="com.gelgo.app.overlay"
+            android:taskAffinity="com.geolgo.app.overlay"
             android:theme="@style/Theme.Gelgo.Overlay" />
+
+        <!-- 잔액 1~3토큰 경고 팝업 -->
+        <activity
+            android:name=".device.WarnActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.geolgo.app.overlay"
+            android:theme="@style/Theme.Gelgo.Overlay" />
+
+        <!-- 권한 ② 접근성: 앱 전환 즉시 감지 + 차단 시 홈 복귀 (기준서 §2-5 · §2-6) -->
+        <service
+            android:name=".device.GelgoAccessibilityService"
+            android:exported="false"
+            android:label="@string/accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
 
         <service
             android:name=".device.UsageMonitorService"
