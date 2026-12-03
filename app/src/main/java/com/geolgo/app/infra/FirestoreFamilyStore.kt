@@ -21,6 +21,7 @@ import kotlinx.coroutines.tasks.await
  *   families/{familyId}                      — 가족 상태 문서 하나 (FamilyState)
  *   families/{familyId}/photos/{subId}       — 공부 인증 사진 (JPEG, 1MB 미만)
  *   families/{familyId}/ledgerArchive/{key}  — 보관함으로 옮긴 오래된 거래 원본
+ *   families/{familyId}/meta/appIcons        — 자녀 폰 앱 아이콘 (작은 WebP 목록, 1MiB 미만)
  *   invites/{code}                           — 초대 코드 → familyId
  * 모든 변경은 Firestore 트랜잭션: 읽기 → 도메인 규칙 → 쓰기. 두 폰이 동시에 바꾸면 Firestore가 재시도한다.
  *
@@ -43,6 +44,11 @@ class FirestoreFamilyStore(private val installId: String) : IFamilyStore {
     override val clock = IClock { System.currentTimeMillis() + offsetMs }
 
     private fun familyRef(id: String) = db.collection("families").document(id)
+    private fun iconsRef(id: String) = familyRef(id).collection("meta").document("appIcons")
+
+    private val _icons = MutableStateFlow<Map<String, ByteArray>>(emptyMap())
+    override val appIcons: StateFlow<Map<String, ByteArray>> = _icons
+    private var iconRegistration: ListenerRegistration? = null
 
     private fun publish(s: FamilyState) {
         val cur = _state.value
@@ -61,9 +67,21 @@ class FirestoreFamilyStore(private val installId: String) : IFamilyStore {
         if (familyId == this.familyId && registration != null) return
         registration?.remove()
         registration = null
+        iconRegistration?.remove()
+        iconRegistration = null
         this.familyId = familyId
         _state.value = null
+        _icons.value = emptyMap()
         if (familyId == null) return
+        iconRegistration = iconsRef(familyId).addSnapshotListener { snap, _ ->
+            @Suppress("UNCHECKED_CAST")
+            val list = snap?.get("apps") as? List<Map<String, Any?>> ?: return@addSnapshotListener
+            _icons.value = list.mapNotNull { m ->
+                val p = m["p"] as? String ?: return@mapNotNull null
+                val b = (m["i"] as? Blob)?.toBytes() ?: return@mapNotNull null
+                p to b
+            }.toMap()
+        }
         registration = familyRef(familyId).addSnapshotListener { snap, _ ->
             val data = snap?.data ?: return@addSnapshotListener
             if (snap.metadata.hasPendingWrites().not()) measureOffset(data)
@@ -137,6 +155,12 @@ class FirestoreFamilyStore(private val installId: String) : IFamilyStore {
         val id = familyId ?: return null
         return familyRef(id).collection("photos").document(submissionId).get().await()
             .getBlob("jpeg")?.toBytes()
+    }
+
+    override suspend fun putAppIcons(icons: Map<String, ByteArray>) {
+        val id = familyId ?: return
+        val apps = icons.map { (p, b) -> mapOf("p" to p, "i" to Blob.fromBytes(b)) }
+        iconsRef(id).set(mapOf("apps" to apps, "at" to System.currentTimeMillis())).await()
     }
 
     companion object {

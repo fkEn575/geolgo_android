@@ -1,5 +1,6 @@
 package com.geolgo.app.ui
 
+import com.geolgo.app.device.AppIconSync
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -327,6 +328,8 @@ class GelgoViewModel(app: Application) : AndroidViewModel(app) {
                 DeviceControl.canDrawOverlays(ctx), AppContainer.usage.installedApps(),
             )
         }
+        // 앱 아이콘도 같이 올린다 (보호자 폰에 없는 앱도 아이콘이 보이게). 실패해도 조용히 넘어간다
+        viewModelScope.launch { runCatching { AppIconSync.upload(ctx) } }
     }
 
     val installId: String get() = session.installId

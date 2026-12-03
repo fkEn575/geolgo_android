@@ -1,5 +1,6 @@
 package com.geolgo.app.ui.screens
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Smartphone
@@ -102,10 +103,21 @@ fun ChildHomeScreen(vm: GelgoViewModel, s: FamilyState, go: (Tab) -> Unit, openS
                 Text("보호자 화면 → 관리 기기 등록 시작을 누른 뒤, 이 폰에서 권한 3개를 허용해야 앱을 쓸 때 토큰이 빠져요.", style = GText.small)
             }
         } else if (dev.status == DeviceStatus.PENDING || !AppContainer.session.monitorEnabled) {
+            // 보호자가 등록을 시작했으면 크게 팝업으로 먼저 알린다 (나중에를 누르면 아래 카드로 남는다)
+            var popupDismissed by rememberSaveable(dev.status) { mutableStateOf(false) }
+            var wizardOpen by remember { mutableStateOf(false) }
+            if (!popupDismissed && !wizardOpen) {
+                DeviceRegisterPopup(
+                    Josa.pick(s.parentName, "이", "가"),
+                    onStart = { popupDismissed = true; wizardOpen = true },
+                    onLater = { popupDismissed = true },
+                )
+            }
+            if (wizardOpen) PermissionWizard(vm) { wizardOpen = false }
             Spacer(Modifier.height(12.dp))
-            GCard(background = G.ButterL, border = G.ButterD, onClick = openSettings) {
+            GCard(background = G.ButterL, border = G.ButterD, onClick = { wizardOpen = true }) {
                 IconText(Icons.Rounded.Smartphone, "${Josa.pick(s.parentName, "이", "가")} 이 폰을 관리 기기로 등록하려고 해요", GText.bodyBold, tint = G.Navy2)
-                Text("권한 3개(사용 정보 · 접근성 · 다른 앱 위에 표시)를 허용하면 등록이 끝나요. 눌러서 설정하기 ›", style = GText.small)
+                Text("권한 몇 개만 허용하면 등록이 끝나요. 눌러서 하나씩 허용하기 ›", style = GText.small)
             }
         }
 

@@ -63,6 +63,8 @@ fun SettingsScreen(vm: GelgoViewModel, s: FamilyState, role: Role, onClose: () -
     val notifyOk = remember(refresh) { DeviceControl.canNotify(context) }
     var monitorOn by remember(refresh) { mutableStateOf(AppContainer.session.monitorEnabled) }
     val now = vm.clockNow()
+    var wizardOpen by remember { mutableStateOf(false) }
+    if (wizardOpen) PermissionWizard(vm) { wizardOpen = false; refresh++ }
 
     ScreenColumn {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -100,6 +102,10 @@ fun SettingsScreen(vm: GelgoViewModel, s: FamilyState, role: Role, onClose: () -
                     else -> Text("관리 기기로 등록됐어요. 약속에 있는 앱을 쓰면 토큰이 1분마다 빠지고, 다 쓰면 차단 화면이 떠요.", style = GText.small)
                 }
                 Spacer(Modifier.height(8.dp))
+                if (d != null && !allOk) {
+                    GButton("권한 한 번에 허용하기", { wizardOpen = true }, Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(6.dp))
+                }
                 PermRow("① 사용 정보 접근", usageOk) { DeviceControl.openUsageAccessSettings(context) }
                 PermRow("② 접근성 (앱 전환 감지 · 홈 복귀)", accessOk) { DeviceControl.openAccessibilitySettings(context) }
                 PermRow("③ 다른 앱 위에 표시", overlayOk) { DeviceControl.openOverlaySettings(context) }

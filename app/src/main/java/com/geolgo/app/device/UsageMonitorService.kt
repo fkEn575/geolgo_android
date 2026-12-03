@@ -108,7 +108,8 @@ class UsageMonitorService : Service() {
         val hour = st?.let { LedgerMath.currentHour(it, now) } ?: TimeKeys.hourOf(now)
         val rule = agreement.ruleFor(fg)
         val cost = agreement.getMultiplier(fg, hour).toDouble()
-        val managed = if (fg != null && rule != null) fg else null
+        // 두 사람 모두 서명하기 전(약속 활성화 전)에는 세지도 막지도 않는다
+        val managed = if (fg != null && rule != null && agreement.fullySigned) fg else null
 
         // 2) 1초 사용 누적. 잔액이 이미 바닥이거나 우리 팝업이 떠 있는 동안은 세지 않는다
         val blockedBefore = LedgerMath.isBlocked(serverBalance - meter.pendingTokens())

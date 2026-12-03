@@ -109,7 +109,7 @@ object Defaults {
         AppRule("com.instagram.android", "인스타그램", AppCategory.SHORT_FORM, 3.0, 0xFFC2418A),
         AppRule("com.kakao.talk", "카카오톡", AppCategory.MESSENGER, 1.0, 0xFFD9A400),
         AppRule("com.supercell.brawlstars", "브롤스타즈", AppCategory.GAME, 2.0, 0xFF3E63DD),
-        AppRule("com.nhn.android.webtoon", "네이버 웹툰", AppCategory.COMIC, 1.0, 0xFF2E9E6A),
+        AppRule("com.nhn.android.webtoon", "네이버 웹툰", AppCategory.COMIC, 2.0, 0xFF2E9E6A),
         AppRule("com.duolingo", "듀오링고", AppCategory.STUDY, 0.0, 0xFF0D74CE),
     )
 

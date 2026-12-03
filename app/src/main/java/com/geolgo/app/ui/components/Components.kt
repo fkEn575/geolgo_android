@@ -1,5 +1,7 @@
 package com.geolgo.app.ui.components
 
+import androidx.compose.runtime.collectAsState
+import com.geolgo.app.infra.AppContainer
 import android.graphics.BitmapFactory
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -300,19 +302,29 @@ private fun ChipsRow(chips: List<String>) {
 
 /**
  * 앱 아이콘 — ① 이 기기에 설치돼 있으면 진짜 아이콘
- *            ② 없으면 res/drawable-nodpi/appicon_<패키지 이름의 . 을 _ 로> 그림 (예: appicon_com_instagram_android.png)
- *            ③ 그것도 없으면 글자 아이콘
+ *            ② 자녀 폰이 올려 둔 아이콘 (보호자 폰에 그 앱이 없을 때, AppIconSync)
+ *            ③ res/drawable-nodpi/appicon_<패키지 이름의 . 을 _ 로> 그림 (예: appicon_com_instagram_android.png)
+ *            ④ 그것도 없으면 글자 아이콘
  */
 @Composable
 fun AppIcon(pkg: String, label: String, color: Long, size: Dp = 44.dp) {
     val context = LocalContext.current
-    val icon: ImageBitmap? = remember(pkg) {
+    val remoteIcons by AppContainer.store.appIcons.collectAsState()
+    val remoteBytes = remoteIcons[pkg]
+    val local: ImageBitmap? = remember(pkg) {
         runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
-            ?: runCatching {
-                val id = context.resources.getIdentifier("appicon_" + pkg.replace('.', '_'), "drawable", context.packageName)
-                if (id != 0) BitmapFactory.decodeResource(context.resources, id)?.asImageBitmap() else null
-            }.getOrNull()
     }
+    val remote: ImageBitmap? = remember(pkg, remoteBytes) {
+        if (local != null || remoteBytes == null) null
+        else runCatching { BitmapFactory.decodeByteArray(remoteBytes, 0, remoteBytes.size)?.asImageBitmap() }.getOrNull()
+    }
+    val bundled: ImageBitmap? = remember(pkg) {
+        runCatching {
+            val id = context.resources.getIdentifier("appicon_" + pkg.replace('.', '_'), "drawable", context.packageName)
+            if (id != 0) BitmapFactory.decodeResource(context.resources, id)?.asImageBitmap() else null
+        }.getOrNull()
+    }
+    val icon = local ?: remote ?: bundled
     if (icon != null) {
         Image(BitmapPainter(icon), label, Modifier.size(size).clip(RoundedCornerShape(size * 0.27f)))
     } else {

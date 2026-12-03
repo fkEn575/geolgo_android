@@ -1,5 +1,8 @@
 package com.geolgo.app.ui
 
+import com.geolgo.app.ui.components.TagKind
+import com.geolgo.app.ui.components.Tag
+import com.geolgo.app.ui.components.PinkyFace
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -144,7 +147,17 @@ private fun MainScaffold(
     val tabs = tabsFor(role)
     var tabName by rememberSaveable(role) { mutableStateOf(Tab.HOME.name) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
-    val tab = Tab.valueOf(tabName).takeIf { it in tabs } ?: Tab.HOME
+    // 온보딩 마지막 단계: 보호자와 자녀가 모두 서명해서 약속이 활성화되기 전에는 약속 탭만 쓸 수 있다
+    val promiseReady = s.agreement.fullySigned
+    val tab = if (!promiseReady) Tab.PROMISE else Tab.valueOf(tabName).takeIf { it in tabs } ?: Tab.HOME
+    var wasGated by rememberSaveable { mutableStateOf(!promiseReady) }
+    LaunchedEffect(promiseReady) {
+        if (promiseReady && wasGated) {
+            wasGated = false
+            tabName = Tab.HOME.name; settingsOpen = false
+            vm.toast("약속 완료! 이제 걸고를 시작해요")
+        }
+    }
 
     LaunchedEffect(requestedTab) {
         requestedTab?.let { t -> runCatching { Tab.valueOf(t.uppercase()) }.getOrNull()?.takeIf { it in tabs }?.let { tabName = it.name; settingsOpen = false } }
@@ -171,6 +184,7 @@ private fun MainScaffold(
                 tabs.forEach { t ->
                     val n = badgeCount(s, role, t)
                     NavigationBarItem(
+                        enabled = promiseReady || t == Tab.PROMISE,
                         selected = !settingsOpen && t == tab,
                         onClick = { tabName = t.name; settingsOpen = false },
                         icon = {
@@ -197,7 +211,10 @@ private fun MainScaffold(
                 Tab.STUDY -> StudyScreen(vm, s)
                 Tab.APPROVE -> ApproveScreen(vm, s)
                 Tab.MARKET -> MarketScreen(vm, s, role)
-                Tab.PROMISE -> PromiseScreen(vm, s, role)
+                Tab.PROMISE -> if (promiseReady) PromiseScreen(vm, s, role) else Column {
+                    PromiseOnboardingBanner(s, role, vm.isFirebase)
+                    Box(Modifier.weight(1f)) { PromiseScreen(vm, s, role) }
+                }
             }
         }
     }
@@ -237,4 +254,35 @@ fun ScreenColumn(content: @Composable ColumnScope.() -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PaddingValues(16.dp, 4.dp, 16.dp, 28.dp)),
         content = content,
     )
+}
+
+/** 가입 직후 약속 탭 위에 붙는 안내: 누가 서명했고 누가 남았는지 */
+@Composable
+private fun PromiseOnboardingBanner(s: FamilyState, role: Role, twoPhones: Boolean) {
+    val parentOk = s.agreement.signedBy(Role.PARENT) != null
+    val childOk = s.agreement.signedBy(Role.CHILD) != null
+    val mineOk = if (role == Role.PARENT) parentOk else childOk
+    val other = if (role == Role.PARENT) s.childName else s.parentName
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp)
+            .clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = .92f)).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PinkyFace(46.dp)
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text("먼저 약속을 정해요", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = G.Navy)
+            Text(
+                when {
+                    !mineOk -> "약속을 확인하고 서명하면, ${other}의 서명까지 받은 뒤 홈으로 갈 수 있어요."
+                    twoPhones -> "내 서명은 끝났어요. ${other}의 폰에서 서명하면 바로 시작돼요."
+                    else -> "내 서명은 끝났어요. 설정 → 화면 바꾸기에서 ${other} 화면으로 바꿔 서명해 주세요."
+                },
+                style = GText.small, modifier = Modifier.padding(top = 2.dp),
+            )
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Tag(if (parentOk) "보호자 서명 완료" else "보호자 서명 전", if (parentOk) TagKind.GREEN else TagKind.NEUTRAL)
+                Tag(if (childOk) "자녀 서명 완료" else "자녀 서명 전", if (childOk) TagKind.GREEN else TagKind.NEUTRAL)
+            }
+        }
+    }
 }

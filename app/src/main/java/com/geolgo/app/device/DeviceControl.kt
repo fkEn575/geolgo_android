@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -28,7 +29,16 @@ object DeviceControl {
 
     fun hasAccessibility(ctx: Context): Boolean = GelgoAccessibilityService.isEnabled(ctx)
 
-    fun openUsageAccessSettings(ctx: Context) = safeStart(ctx, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    /** Android 10+ 는 package: 를 붙이면 걸고 항목이 바로 열린다. 안 되는 기기는 목록 화면으로 */
+    fun openUsageAccessSettings(ctx: Context) =
+        safeStart(ctx, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) ||
+            safeStart(ctx, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+
+    /** 배터리 최적화 예외: 시스템이 "허용 / 거부" 창을 바로 띄워 준다 (감시 서비스가 꺼지지 않게) */
+    fun ignoresBatteryOptimization(ctx: Context): Boolean =
+        (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
+    fun requestIgnoreBatteryOptimization(ctx: Context) =
+        safeStart(ctx, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
 
     fun openAccessibilitySettings(ctx: Context) = safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
 

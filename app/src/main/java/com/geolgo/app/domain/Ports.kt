@@ -1,5 +1,6 @@
 package com.geolgo.app.domain
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /*
@@ -38,7 +39,16 @@ interface IFamilyStore {
 
     suspend fun putPhoto(submissionId: String, jpeg: ByteArray)
     suspend fun getPhoto(submissionId: String): ByteArray?
+
+    /**
+     * 자녀 폰 앱 아이콘 (패키지 이름 → 작은 WebP). 보호자 폰에 그 앱이 없을 때 대신 보여 준다.
+     * 가족 문서와 따로 둔다 (가족 문서 1MiB 한도와 트랜잭션을 무겁게 하지 않게). 기본 구현은 저장하지 않는다.
+     */
+    val appIcons: StateFlow<Map<String, ByteArray>> get() = NO_APP_ICONS
+    suspend fun putAppIcons(icons: Map<String, ByteArray>) {}
 }
+
+private val NO_APP_ICONS: StateFlow<Map<String, ByteArray>> = MutableStateFlow(emptyMap())
 
 /** 제출본 v26 이름. 브리지의 구현자 쪽 */
 typealias LedgerStoreImplementor = IFamilyStore
