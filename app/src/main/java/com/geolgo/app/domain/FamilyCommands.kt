@@ -313,6 +313,12 @@ object FamilyCommands {
         return if (out == s) s else out
     }
 
+    /** 자녀 폰이 가족에 연결되면 설치 앱 목록만 먼저 올린다 (관리 기기 등록 전, 약속에 넣을 앱 고르기용). 권한·등록 상태는 건드리지 않는다 */
+    fun reportApps(s: FamilyState, apps: List<DeviceApp>): FamilyState {
+        val sorted = apps.distinctBy { it.packageName }.sortedBy { it.label }
+        return if (sorted.isEmpty() || sorted == s.deviceApps) s else s.copy(deviceApps = sorted)
+    }
+
     fun unregisterDevice(s: FamilyState): FamilyState = if (s.device == null) s else s.copy(device = null)
 
     /** DeviceCommand { commandType, osResult } 기록 — 최근 20건만 둔다 */

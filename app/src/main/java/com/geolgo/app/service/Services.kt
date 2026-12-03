@@ -233,6 +233,10 @@ class RewardService(private val ledger: TokenLedger, private val push: IPushSend
 // ───────────────────────── 발판 · 관리 기기 (UC-04) · 구독 (UC-10) ─────────────────────────
 
 class DeviceManagementService(private val ledger: TokenLedger, private val push: IPushSender) {
+    /** 설치 앱 목록만 제공 (등록 전에도) — 보호자가 약속에 넣을 앱을 고를 수 있게 */
+    suspend fun reportApps(apps: List<DeviceApp>): FamilyState =
+        ledger.execute { st, _ -> FamilyCommands.reportApps(st, apps) }
+
     /** registerDevice(childId, deviceId) — 부모만 시작 (D-170) */
     suspend fun registerDevice(): FamilyState {
         val s = ledger.execute { st, now -> FamilyCommands.registerDevice(st, now) }
