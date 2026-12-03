@@ -2,7 +2,7 @@
 
 ## 화면 미리보기
 
-![시작 화면](docs/screenshots/start.jpg)
+<table><tr><td width="240" valign="top"><img src="docs/screenshots/start.jpg" width="220"></td><td valign="middle"><b>새끼손가락 걸고, 토큰 걸고!</b><br><br>보호자와 자녀가 함께 서명한 약속으로<br>앱 사용 시간을 토큰으로 관리하는 앱이에요.<br>귀여운 마스코트 핑키와 함께 약속을 지켜 보세요.</td></tr></table>
 
 새끼손가락 걸고, 토큰 걸고. 보호자와 자녀가 함께 서명한 약속으로 앱 사용 시간을 토큰으로 관리하는 앱입니다.
 소프트웨어공학 1조 프로젝트 — **제출본 v26 · ERD v6.1 · 요구 44개 체계 · 앱구현 기준서 v1.1** 기준, 핵심 6기능 구현.
